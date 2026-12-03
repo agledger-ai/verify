@@ -138,7 +138,9 @@ describe('read-log leaves: TENANT_READ_OIDC_MISMATCH', () => {
     leaf.actor_oidc_sub = 'someone-else';
     const failure = only(verifyDump(dump));
     expect(failure).toMatchObject({ code: 'TENANT_READ_OIDC_MISMATCH', scopeId: leaf.org_id, leafIndex: leaf.leaf_index });
-    expect(failure.message).toContain('predicate.on_behalf_of.oidc');
+    expect(failure.message).toBe(
+      `Org ${leaf.org_id} leaf ${leaf.leaf_index}: row actor_oidc_iss/sub (https://idp.example/someone-else) is not the person the leaf signs as predicate.on_behalf_of.oidc (null/null)`,
+    );
   });
 
   it('a dump from before the columns is not held to them', () => {

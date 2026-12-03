@@ -15,7 +15,7 @@
  * Every value read here comes from the signed envelope, never the row.
  */
 import { decode as cborDecode } from 'cborg';
-import { decodeCoseSign1, decodePredicate } from '@agledger/verify-core';
+import { decodeCoseSign1, decodePredicate, instantMs } from '@agledger/verify-core';
 import type { Failure, VaultEntryDump } from './types.js';
 
 /** The platform-ops chain's key: the all-zero record id. */
@@ -59,7 +59,7 @@ interface Change {
   announcementEntryId: unknown;
 }
 
-const timeOf = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : Number.NaN);
+const timeOf = (value: unknown): number => (typeof value === 'string' ? instantMs(value) : Number.NaN);
 
 export class IssuerContinuity {
   private readonly earliest = new Map<string, Sighting>();

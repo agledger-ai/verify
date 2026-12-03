@@ -56,6 +56,9 @@ describe('issuer continuity', () => {
     const stray = row(RECORD, NEW, '2026-12-01T00:00:04Z');
     const found = walk([row(PLATFORM_CHAIN_KEY, OLD, '2026-12-01T00:00:00Z'), stray]);
     expect(found).toEqual([expect.objectContaining({ code: 'CHAIN_ISSUER_CHANGE_UNEXPLAINED', scopeId: RECORD, position: stray.chain_position })]);
+    expect(found?.[0]?.message).toBe(
+      `Chain ${RECORD} pos ${stray.chain_position}: signed under issuer "${NEW}", which neither began the platform-ops chain ("${OLD}") nor is reached by an ISSUER_CHANGE_ANNOUNCED and ISSUER_CHANGED pair on it`,
+    );
   });
 
   it('a change whose announcement was withdrawn, or names another successor, explains nothing', () => {
@@ -67,9 +70,11 @@ describe('issuer continuity', () => {
 
   it('an entry under the successor written before its announcement is unexplained', () => {
     const early = row(RECORD, NEW, '2026-12-01T00:00:00.500Z');
-    expect(walk([row(PLATFORM_CHAIN_KEY, OLD, '2026-12-01T00:00:00Z'), announce, changed, early])).toEqual([
-      expect.objectContaining({ code: 'CHAIN_ISSUER_CHANGE_UNEXPLAINED', scopeId: RECORD }),
-    ]);
+    const found = walk([row(PLATFORM_CHAIN_KEY, OLD, '2026-12-01T00:00:00Z'), announce, changed, early]);
+    expect(found).toEqual([expect.objectContaining({ code: 'CHAIN_ISSUER_CHANGE_UNEXPLAINED', scopeId: RECORD })]);
+    expect(found?.[0]?.message).toBe(
+      `Chain ${RECORD} pos ${early.chain_position}: signed under issuer "${NEW}" at 2026-12-01T00:00:00.500Z, before the ISSUER_CHANGE_ANNOUNCED entry that named it`,
+    );
   });
 
   it('a dump with no platform-ops chain leaves the issuer unchecked', () => {
