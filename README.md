@@ -70,7 +70,9 @@ agledger-verify <target> [--trust-anchor sha256:<hex>]...
   streaming dump verifier (`verifyDumpStreaming`).
 - a **file** is parsed as JSON; if it carries `exportMetadata` + `entries` it is
   a single `/audit-export` document and verified with the per-record export
-  verifier (`verifyAuditExport` from `@agledger/verify-core`).
+  verifier (`verifyAuditExport` from `@agledger/verify-core`). The HTML export
+  (`?format=html`) is read from the JSON export it embeds, so the saved page
+  verifies as it is.
 
 `--report-format json` emits a single JSON object (not NDJSON), including for
 input errors, so a machine consumer always gets something parseable.

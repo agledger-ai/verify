@@ -713,3 +713,47 @@ describe('dumpReportWithFlags', () => {
     expect(out.orgAdminReads.accounted[0]).toEqual({ code: 'CHAIN_SIGNED_BY_DISTRUSTED_KEY', orgId: 'trustAnchors', kind: 'leaf', at: 0, keyId: 'agentKeys', detail: 'which --distrusted-key names' });
   });
 });
+
+describe('runCli on the HTML audit export (?format=html)', () => {
+  const CONFORMANCE = join(import.meta.dirname, '..', 'testdata', 'conformance');
+  const HTML = join(import.meta.dirname, 'fixtures', 'html-export');
+  const oobKeys = join(CONFORMANCE, 'export', 'keys-oob.json');
+  const PIN = 'sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e';
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'verify-html-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('verifies the page the Server rendered exactly as the JSON it embeds', () => {
+    const html = runCli([join(HTML, 'valid.html'), '--keys', oobKeys, '--trust-anchor', PIN, '-f', 'json']);
+    const json = runCli([join(CONFORMANCE, 'export', 'valid.json'), '--keys', oobKeys, '--trust-anchor', PIN, '-f', 'json']);
+    expect(html.exitCode).toBe(EXIT_OK);
+    expect(html.stdout).toBe(json.stdout);
+  });
+
+  it('fails a tampered page as it fails the tampered JSON', () => {
+    const result = runCli([join(HTML, 'hash-mismatch.html'), '--keys', oobKeys]);
+    expect(result.exitCode).toBe(EXIT_VERIFICATION_FAILED);
+    expect(result.stdout).toContain('CHAIN_HASH_MISMATCH');
+  });
+
+  it('cannot verify an HTML file with no embedded export, or with two', () => {
+    const none = join(dir, 'none.html');
+    writeFileSync(none, '<!DOCTYPE html><html><body><p>&lt;script id="agledger-audit-export"&gt;</p></body></html>');
+    const noneResult = runCli([none]);
+    expect(noneResult.exitCode).toBe(EXIT_CANNOT_VERIFY);
+    expect(noneResult.stderr + noneResult.stdout).toContain('no <script id="agledger-audit-export"> element');
+
+    const page = readFileSync(join(HTML, 'valid.html'), 'utf-8');
+    const element = /<script type="application\/json" id="agledger-audit-export">[^\n]*<\/script>/.exec(page)?.[0] ?? '';
+    expect(element).not.toBe('');
+    const two = join(dir, 'two.html');
+    writeFileSync(two, page.replace(element, element + element));
+    const twoResult = runCli([two, '-f', 'json']);
+    expect(twoResult.exitCode).toBe(EXIT_CANNOT_VERIFY);
+    expect(twoResult.stdout).toContain('2 <script id=\\"agledger-audit-export\\"> elements');
+  });
+});

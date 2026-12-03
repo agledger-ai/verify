@@ -4,8 +4,9 @@
  *
  * Auto-detects the input kind from the single positional argument:
  *   - a directory  -> full-vault NDJSON dump  -> loadDump + verifyDump
- *   - a file       -> parse JSON; if it carries `exportMetadata` it is a single
- *                     `/audit-export` document -> verifyAuditExport (verify-core)
+ *   - a file       -> parse JSON (an HTML export: the JSON it embeds); if it
+ *                     carries `exportMetadata` it is a single `/audit-export`
+ *                     document -> verifyAuditExport (verify-core)
  *
  * Exit codes distinguish the two ways this can end badly, because they mean
  * opposite things to an audit gate:
@@ -25,6 +26,7 @@
  * parseable output.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { embeddedAuditExportJson, looksLikeHtml } from './html-export.js';
 import {
   buildAgentKeyRegistry,
   assertNotPinnedAndDistrusted,
@@ -242,8 +244,9 @@ Usage:
 <target> is auto-detected:
   - a directory: a full-vault NDJSON dump (audit_vault.ndjson + the five
     companion files) verified with the full-installation dump verifier.
-  - a file: a single /audit-export JSON document (object with exportMetadata +
-    entries) verified with the per-record export verifier.
+  - a file: a single /audit-export document (object with exportMetadata +
+    entries) verified with the per-record export verifier. The HTML export
+    (?format=html) is read from the JSON it embeds.
 
 Options:
   --trust-anchor              SPKI digest of a vault key you hold or took out
@@ -1057,12 +1060,19 @@ export function runCli(argv: readonly string[]): CliResult {
     return { exitCode: exitCodeFor(report.verdict, trustAnchors.length > 0), stdout, stderr: '' };
   }
 
-  // File -> parse JSON, branch on exportMetadata.
+  // File -> parse JSON (from the embedded element when it is the HTML export), branch on exportMetadata.
   let raw: string;
   try {
     raw = readFileSync(parsed.target, 'utf-8');
   } catch (err) {
     return cannotVerify((err as Error).message, parsed.reportFormat);
+  }
+  if (looksLikeHtml(raw)) {
+    try {
+      raw = embeddedAuditExportJson(raw);
+    } catch (err) {
+      return cannotVerify(`Cannot read ${parsed.target}: ${(err as Error).message}.`, parsed.reportFormat);
+    }
   }
   let parsedJson: unknown;
   try {

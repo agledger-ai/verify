@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- `agledger-verify <file>` reads the HTML audit export (`?format=html`): it verifies the JSON export the page embeds, so a saved page verifies without extracting anything by hand. A page with no embedded export, or with more than one, cannot be verified (exit 2).
+
 ### Changed
 
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
