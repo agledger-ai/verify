@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **An `/audit-export` is held to the checkpoint it embeds, and its Receipts are verified** (verify-core's `checkpoint_evidence` and `receipts` checks). The checkpoint is signed, so an export cut below it fails `CHECKPOINT_ROW_MISSING` even with its stated counts deleted. A Receipt that does not prove its entry fails `RECEIPT_INVALID`.
 - **The issuer a dump's entries are signed under is tracked through the platform-ops chain.** An issuer that neither began the chain nor is reached by an `ISSUER_CHANGE_ANNOUNCED` and `ISSUER_CHANGED` pair, or an entry under a successor written before its announcement, fails `CHAIN_ISSUER_CHANGE_UNEXPLAINED`. A dump scoped to one org carries no platform-ops chain and is not checked.
-- **`org_admin_reads` rows carry `actor_oidc_iss` and `actor_oidc_sub`** (Server 3.0.0 and later), typed on `OrgAdminReadDump`. A row whose pair differs from the person its leaf signs as `predicate.on_behalf_of.oidc` fails `TENANT_READ_OIDC_MISMATCH`.
+- **`org_admin_reads` rows carry `actor_oidc_iss` and `actor_oidc_sub`** when the Server records them, typed on `OrgAdminReadDump`. A row whose pair differs from the person its leaf signs as `predicate.on_behalf_of.oidc` fails `TENANT_READ_OIDC_MISMATCH`.
 - `agledger-verify <file>` reads the HTML audit export (`?format=html`): it verifies the JSON export the page embeds, so a saved page verifies without extracting anything by hand. A page with no embedded export, or with more than one, cannot be verified (exit 2).
 
 ### Changed
