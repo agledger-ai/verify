@@ -480,8 +480,8 @@ caller need not add a second dependency.
   (`expectedEntryCount` in the library) holds it to a count you took out of
   band, such as the record's entry count read from the Server or an earlier
   export, and a different number of entries fails `CHAIN_POSITION_GAP`.
-  An export that embeds the record's latest checkpoint
-  (`exportMetadata.checkpointEvidence`) carries it signed: it is held to the
+  An export from Server 3.1.0 or later embeds the record's latest checkpoint
+  (`exportMetadata.checkpointEvidence`), signed: it is held to the
   chain the way a dump's checkpoints are, so a cut below it fails
   `CHECKPOINT_ROW_MISSING` whatever the counts say. Receipts on an export
   taken with `?receipts=true` are verified too (`RECEIPT_INVALID`).

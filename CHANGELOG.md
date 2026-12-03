@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [2.3.0] - 2026-12-03
 
+Reads the exports and dumps of AGLedger Server 3.1.0. An embedded checkpoint and an announced issuer change appear only in a 3.1.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.
+
 ### Added
 
 - **An `/audit-export` is held to the checkpoint it embeds, and its Receipts are verified** (verify-core's `checkpoint_evidence` and `receipts` checks). The checkpoint is signed, so an export cut below it fails `CHECKPOINT_ROW_MISSING` even with its stated counts deleted. A Receipt that does not prove its entry fails `RECEIPT_INVALID`.
