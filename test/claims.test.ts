@@ -128,3 +128,25 @@ describe('read-log tree heads: TENANT_CHECKPOINT_CLAIM_MISMATCH', () => {
     expect(only(verifyDump(dump)).code).toBe('TENANT_CHECKPOINT_ROOT_MISMATCH');
   });
 });
+
+describe('read-log leaves: TENANT_READ_OIDC_MISMATCH', () => {
+  it('a person written into the identity columns of a leaf that signs none', () => {
+    const dump = valid();
+    const leaf = dump.orgAdminReads[0]!;
+    expect(leaf.actor_oidc_iss).toBeNull();
+    leaf.actor_oidc_iss = 'https://idp.example';
+    leaf.actor_oidc_sub = 'someone-else';
+    const failure = only(verifyDump(dump));
+    expect(failure).toMatchObject({ code: 'TENANT_READ_OIDC_MISMATCH', scopeId: leaf.org_id, leafIndex: leaf.leaf_index });
+    expect(failure.message).toContain('predicate.on_behalf_of.oidc');
+  });
+
+  it('a dump from before the columns is not held to them', () => {
+    const dump = valid();
+    for (const leaf of dump.orgAdminReads) {
+      delete leaf.actor_oidc_iss;
+      delete leaf.actor_oidc_sub;
+    }
+    expect(verifyDump(dump).ok).toBe(true);
+  });
+});

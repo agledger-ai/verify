@@ -153,6 +153,14 @@ export interface OrgAdminReadDump {
   leaf_hash: string;
   /** Base64-encoded canonical COSE_Sign1 envelope (org-read claim). */
   cose_sign1: string;
+  /**
+   * The person behind a read made with an admin OIDC bearer: the issuer and
+   * subject the leaf signs as `predicate.on_behalf_of.oidc`. Null on a read
+   * made with an API key; absent from dumps by Servers before 3.0.0. Held to
+   * the signed pair (TENANT_READ_OIDC_MISMATCH).
+   */
+  actor_oidc_iss?: string | null;
+  actor_oidc_sub?: string | null;
 }
 
 /** One line of org_admin_reads_checkpoints.ndjson. */

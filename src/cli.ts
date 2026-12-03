@@ -667,6 +667,8 @@ export function formatExportReportText(
   lines.push(`  record            : ${result.recordId}`);
   lines.push(`  entries           : ${result.verifiedEntries}/${result.totalEntries} verified`);
   lines.push(`  entry count       : ${entryCountSummary(result.entryCount, result.totalEntries, options.expectedEntryCount)}`);
+  lines.push(`  checkpoint        : ${checkpointSummary(result.checkpointEvidence)}`);
+  lines.push(`  receipts          : ${receiptsSummary(result.receipts)}`);
   lines.push(
     `  signature coverage: signed=${result.signatureCoverage.signed} unsigned=${result.signatureCoverage.unsigned} skipped=${result.signatureCoverage.skipped}`,
   );
@@ -741,6 +743,27 @@ function entryCountSummary(count: VerifyExportResult['entryCount'], held: number
       : `held to the ${count.statedEntries} the export states; it names no checkpoint for this record yet`;
   }
   return 'the file\'s own; the export states no count and names no checkpoint, so a chain cut from the end would pass. Hold it to a count you took out of band with --expected-entry-count';
+}
+
+/** What the checkpoint the export embeds showed. */
+function checkpointSummary(cp: VerifyExportResult['checkpointEvidence']): string {
+  switch (cp.state) {
+    case 'absent':
+      return 'none embedded, so nothing signed holds the chain\'s length';
+    case 'verified':
+      return `signed checkpoint at position ${cp.position} verified; the chain is held to it`;
+    case 'unsigned':
+      return `unsigned checkpoint at position ${cp.position}, written before the install began signing`;
+    case 'accounted':
+      return `checkpoint at position ${cp.position} is signed by a key distrustedKeys sets aside; not evidence`;
+    case 'failed':
+      return `checkpoint at position ${cp.position} failed; see broken at`;
+  }
+}
+
+/** Receipts on a ?receipts=true export. */
+function receiptsSummary(r: VerifyExportResult['receipts']): string {
+  return r.present === 0 ? 'none (an export taken with ?receipts=true carries them)' : `${r.verified}/${r.present} verified`;
 }
 
 /** How many chains a checkpoint holds the length of, and what the rest rest on. */

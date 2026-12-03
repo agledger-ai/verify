@@ -55,6 +55,9 @@
  */
 import {
   applyKeyTrust,
+  decodeSignedClaim,
+  UNSIGNED_KID,
+  uuidSubjectDigest,
   assertKnownOptions,
   assertNotPinnedAndDistrusted,
   buildAgentKeyRegistry,
@@ -111,7 +114,7 @@ import type {
   VaultEntryDump,
   VerifyReport,
 } from './types.js';
-import { decodeSignedClaim, uuidSubjectDigest } from './claim.js';
+import { IssuerContinuity } from './issuer-continuity.js';
 
 /** Options for the vault-chain walk. */
 export interface VaultChainOptions {
@@ -336,7 +339,6 @@ function harvestCertKeys(
  * bytes, hex). A read-log leaf has no signing-key column, so the envelope's
  * kid is the only unsigned marker it has.
  */
-const UNSIGNED_KID = '0'.repeat(16);
 
 /**
  * The bytes of a row's cose_sign1 column. The Server never writes it null, so
@@ -864,6 +866,7 @@ export function verifyVaultChains(
     }
   };
 
+  const issuers = new IssuerContinuity();
   // The chain key of the previous row, the same key chains are opened under.
   let previousChainKey: string | undefined;
 
@@ -886,6 +889,7 @@ export function verifyVaultChains(
     }
 
     const chainKey = chainKeyOf(e);
+    issuers.observe(chainKey, e);
     if (previousChainKey !== undefined && chainKey !== previousChainKey) {
       closeChain(previousChainKey);
     }
@@ -925,6 +929,7 @@ export function verifyVaultChains(
   for (const orphaned of checkpointsByChain.values()) {
     verifyChainCheckpoints([], orphaned, keys, failures, accountedCheckpoints);
   }
+  for (const finding of issuers.findings() ?? []) failures.push(finding);
 
   return report(chainCount);
 }
@@ -1034,6 +1039,30 @@ function checkLeafSignature(
   };
 }
 
+/**
+ * Where a read-log row's `actor_oidc_iss` / `actor_oidc_sub` differ from the
+ * person its leaf signs (`predicate.on_behalf_of.oidc`), say how; null when
+ * they agree, or when the dump predates the columns. A leaf that signs no
+ * person matches only a row whose columns are both null.
+ */
+function readerOidcDisagreement(leaf: OrgAdminReadDump): string | null {
+  if (leaf.actor_oidc_iss === undefined && leaf.actor_oidc_sub === undefined) return null;
+  const claim = decodeSignedClaim(envelopeBytes(leaf.cose_sign1));
+  const onBehalfOf = claim?.predicate['on_behalf_of'];
+  const signedOidc = onBehalfOf !== null && typeof onBehalfOf === 'object' && !Array.isArray(onBehalfOf)
+    ? (onBehalfOf as Record<string, unknown>)['oidc']
+    : undefined;
+  const signed = signedOidc !== null && typeof signedOidc === 'object' && !Array.isArray(signedOidc)
+    ? (signedOidc as Record<string, unknown>)
+    : null;
+  const signedIss = typeof signed?.['iss'] === 'string' ? signed['iss'] : null;
+  const signedSub = typeof signed?.['sub'] === 'string' ? signed['sub'] : null;
+  const rowIss = leaf.actor_oidc_iss ?? null;
+  const rowSub = leaf.actor_oidc_sub ?? null;
+  if (rowIss === signedIss && rowSub === signedSub) return null;
+  return `row actor_oidc_iss/sub (${rowIss ?? 'null'}/${rowSub ?? 'null'}) is not the person the leaf signs as predicate.on_behalf_of.oidc (${signedIss ?? 'null'}/${signedSub ?? 'null'})`;
+}
+
 function verifyOneOrgAdminReadsLog(
   orgId: string,
   leaves: OrgAdminReadDump[],
@@ -1102,6 +1131,16 @@ function verifyOneOrgAdminReadsLog(
       });
     } else if (graded !== null) {
       failures.push(graded);
+      return;
+    }
+    const oidc = readerOidcDisagreement(leaf);
+    if (oidc !== null) {
+      failures.push({
+        code: 'TENANT_READ_OIDC_MISMATCH',
+        message: `Org ${orgId} leaf ${leaf.leaf_index}: ${oidc}`,
+        scopeId: orgId,
+        leafIndex: leaf.leaf_index,
+      });
       return;
     }
   }

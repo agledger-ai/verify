@@ -39,6 +39,9 @@ function exportResult(overrides: Partial<VerifyExportResult> = {}): VerifyExport
       key_anchoring: 'skipped_no_input',
       federation_wire: 'skipped_no_input',
       evidence_binding: 'skipped_no_input',
+      entry_count: 'skipped_no_input',
+      checkpoint_evidence: 'skipped_no_input',
+      receipts: 'skipped_no_input',
     },
     keyProvenance: { supplied: 10, embedded: 0 },
     unsignedProjectionFields: [],
@@ -46,6 +49,8 @@ function exportResult(overrides: Partial<VerifyExportResult> = {}): VerifyExport
     federationWire: { present: 0, verified: 0, failed: 0, afterRetirement: 0 },
     evidenceBinding: { present: 0, verified: 0, clientHashed: 0, failed: 0 },
     entryCount: { expectedEntries: null, statedEntries: null },
+    checkpointEvidence: { position: null, state: 'absent' },
+    receipts: { present: 0, verified: 0 },
     keyTrust: reportKeyTrust(new Map(), null, null),
     ...overrides,
   };

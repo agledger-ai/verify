@@ -480,12 +480,26 @@ caller need not add a second dependency.
   (`expectedEntryCount` in the library) holds it to a count you took out of
   band, such as the record's entry count read from the Server or an earlier
   export, and a different number of entries fails `CHAIN_POSITION_GAP`.
+  An export from Server 3.0.0 on also embeds the record's latest checkpoint
+  (`exportMetadata.checkpointEvidence`), which is signed: it is held to the
+  chain the way a dump's checkpoints are, so a cut below it fails
+  `CHECKPOINT_ROW_MISSING` whatever the counts say. Receipts on an export
+  taken with `?receipts=true` are verified too (`RECEIPT_INVALID`).
+- **The issuer**: every entry is signed under the issuer (CWT `iss`) its
+  Server ran under, and the issuer moves only through an
+  `ISSUER_CHANGE_ANNOUNCED` and `ISSUER_CHANGED` pair on the platform-ops
+  chain. An issuer that neither began that chain nor is reached by such a pair,
+  or an entry under a successor written before its announcement, is
+  `CHAIN_ISSUER_CHANGE_UNEXPLAINED`. A dump scoped to one org holds no
+  platform-ops chain, so the issuer is not checked there.
 - **`org_admin_reads` chain**: leaf_hash is the RFC 9162 leaf hash of the
   envelope, sha256(0x00 || cose_sign1); leaf_index is gap-free per org; each
   leaf's signed claim gives its position, the previous leaf's hash and the
-  record read, as its row does (`TENANT_READ_CLAIM_MISMATCH`); and each leaf's
+  record read, as its row does (`TENANT_READ_CLAIM_MISMATCH`); each leaf's
   signature verifies under the anchored key its envelope names
-  (`TENANT_READ_SIGNATURE_INVALID`).
+  (`TENANT_READ_SIGNATURE_INVALID`); and the person a row names in
+  `actor_oidc_iss` / `actor_oidc_sub` is the one its leaf signs as
+  `predicate.on_behalf_of.oidc` (`TENANT_READ_OIDC_MISMATCH`).
 - **STH (signed tree head) checkpoints**: the RFC 9162 root over the first
   `tree_size` leaves matches the `root_hash` column, the signed claim gives the
   same size, root and key id (`TENANT_CHECKPOINT_CLAIM_MISMATCH`), and the
