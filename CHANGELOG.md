@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-03
+
 ### Added
 
 - **An `/audit-export` is held to the checkpoint it embeds, and its Receipts are verified** (verify-core's `checkpoint_evidence` and `receipts` checks). The checkpoint is signed, so an export cut below it fails `CHECKPOINT_ROW_MISSING` even with its stated counts deleted. A Receipt that does not prove its entry fails `RECEIPT_INVALID`.
