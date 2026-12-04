@@ -5,7 +5,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.6.0"
   },
   "bin": {
     "agledger-verify": "./bin/agledger-verify.mjs"

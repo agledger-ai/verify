@@ -14,7 +14,8 @@
  *   0  verified, no failures (trusted with a --trust-anchor, flagged
  *      as not anchored without one)
  *   1  VERIFICATION FAILED, the chain or log does not hold up
- *   2  NO VERDICT, the input could not be read or parsed at all
+ *   2  NO VERDICT, the input could not be read or parsed at all,
+ *      or this Node.js is older than the floor and nothing was checked
  *   3  NOT ANCHORED, a --trust-anchor was given and did not anchor the run
  *   4  COULD NOT VERIFY, the input was read, this host refused to compute
  *      some of its signatures under algorithms this build supports, and it
@@ -56,6 +57,8 @@ import {
   type SuppliedKeyEntry,
   type Uncomputable,
   type VerifyExportResult,
+  belowFloorNotice,
+  runtimeBelowFloor,
 } from '@agledger/verify-core';
 import { DumpReadError } from './loader.js';
 import { verifyDumpStreaming } from './verify-dir.js';
@@ -99,7 +102,11 @@ function exitCodeFor(verdict: Verdict, trustAnchorsGiven: boolean): number {
  *  could be reached. Distinguishable from a VerifyReport by the `error` key. */
 export interface CannotVerifyReport {
   ok: false;
-  error: { kind: 'input'; message: string };
+  /**
+   * `input`: the input could not be read or parsed. `runtime`: this Node.js is
+   * older than the floor and nothing was checked.
+   */
+  error: { kind: 'input' | 'runtime'; message: string; nodeVersion?: string; floor?: string };
 }
 
 export interface ParsedArgs {
@@ -430,7 +437,8 @@ Exit codes:
   0  verified, no failures (read the verdict: trusted with a --trust-anchor,
      unanchored without one)
   1  verification FAILED (the chain, log, or key statements do not hold up)
-  2  no verdict (input missing, unreadable, or malformed)
+  2  no verdict (input missing, unreadable, or malformed, or a Node.js
+     older than 24.6.0, where nothing is checked)
   3  NOT ANCHORED: a --trust-anchor was given and nothing anchored to it
      (nothing fails without the pin, but the pin was not met: an artifact
      from another Server, or a forged one carrying its own keys, ends here),
@@ -1037,9 +1045,13 @@ function looksLikeAuditExport(value: unknown): value is RecordAuditExportInput {
  * machine consumer that gets a bare line of prose cannot tell an unreadable
  * dump from a broken chain, which is the distinction exit code 2 exists to draw.
  */
-function cannotVerify(message: string, format: ParsedArgs['reportFormat']): CliResult {
+function cannotVerify(
+  message: string,
+  format: ParsedArgs['reportFormat'],
+  error: Omit<CannotVerifyReport['error'], 'message'> = { kind: 'input' },
+): CliResult {
   if (format === 'json') {
-    const body: CannotVerifyReport = { ok: false, error: { kind: 'input', message } };
+    const body: CannotVerifyReport = { ok: false, error: { ...error, message } };
     return { exitCode: EXIT_CANNOT_VERIFY, stdout: JSON.stringify(body, null, 2) + '\n', stderr: '' };
   }
   return { exitCode: EXIT_CANNOT_VERIFY, stdout: '', stderr: `${message}\n` };
@@ -1229,6 +1241,18 @@ export function runCli(argv: readonly string[]): CliResult {
   }
   if (!parsed.target) {
     return { exitCode: EXIT_CANNOT_VERIFY, stdout: '', stderr: `Missing <target>.\n\n${HELP_TEXT}` };
+  }
+
+  // A Node.js older than the floor does not compute ML-DSA, so any verdict it
+  // reached on a current Server's output would be one nobody should act on:
+  // say so before reading anything, and reach none.
+  const belowFloor = runtimeBelowFloor();
+  if (belowFloor !== null) {
+    return cannotVerify(
+      `NO VERDICT: ${belowFloorNotice(belowFloor)} Nothing was checked.`,
+      parsed.reportFormat,
+      { kind: 'runtime', nodeVersion: belowFloor.nodeVersion, floor: belowFloor.floor },
+    );
   }
 
   const hasKeyPolicyFlags =

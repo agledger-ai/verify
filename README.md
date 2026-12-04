@@ -48,7 +48,9 @@ npm install -g @agledger/verify   # binary on your PATH
 npm install @agledger/verify      # library, see "Library" below
 ```
 
-Node 24 or newer.
+Node.js 24.6.0 or newer, the first release that computes ML-DSA, the Server's
+default signing algorithm. On an older Node.js `agledger-verify` reaches no
+verdict: it names the running version and exits `2` without checking anything.
 
 ## CLI
 
@@ -116,7 +118,7 @@ produced a result.
 | --- | --- |
 | `0` | Verified. No failures. The verdict says whether the keys were anchored: `trusted` with a `--trust-anchor`, `unanchored` without one. |
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
-| `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included). |
+| `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included), or the command ran on a Node.js older than 24.6.0, where it checks nothing and says so first (JSON `error.kind` is `runtime`). |
 | `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. |
 | `4` | Could NOT verify. The input was read, this host refused to compute some of its signatures under algorithms this verifier supports, and it would be valid if the checks this host refused had verified; no entry was refuted. Under a pin this host computes, a key is trusted only through signatures this host computed (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
 
