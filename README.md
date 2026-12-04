@@ -102,7 +102,23 @@ begun past its first page), every chain of a walk that stops before its end
 another query), and every chain of a query with a `to` bound is held in part:
 its entries and links are verified, and it reads VERIFIED, NOT ANCHORED at
 best, exit `3` under a `--trust-anchor`. The report lists each such chain and
-why. The verdict is the worst chain's. The schema chain is also held to the
+why. The verdict is the worst chain's. A walk of one page carries no cursor,
+so the `to` bound is read from the page's `queryHash` (the hash of the
+query's filter), and the report's `query` line names the filter; a page whose
+query the verifier cannot establish holds every chain in part.
+
+Each chain is verified through the last position the walk holds of it, and
+the report says what holds it there: the page content, or a signed checkpoint.
+`--checkpoints <file>` takes a page of `GET /v1/audit-vault/checkpoints` (or a
+JSON array of its pages): each checkpoint filed under a chain the walk holds is
+verified and held to the entry at its position, and a chain held from position
+1 to a checkpoint's position is whole through it.
+
+```bash
+agledger-verify bulk-walk/ --checkpoints checkpoints.json \
+  --anchor-doc ./anchors --as-of 2026-12-04T17:26:00Z --trust-anchor sha256:<hex>
+```
+ The schema chain is also held to the
 org id its entries sign, to the checkpoint key derived from that org, and, on
 a whole walk, to its first page's total and checkpoint.
 
@@ -111,9 +127,10 @@ read: a batched entry the walk carries with no inclusion proof, written within
 300 seconds before it, reads as waiting for its batch head. Without it every
 such entry fails `BATCH_UNATTESTED`, and the report says so and names the flag.
 A schema-chain walk dates its read from its pages' checkpoint blocks.
-`--expected-entry-count` applies to a schema-chain walk; `--anchor-doc` and
-`--compliance-record` apply to dumps and `/audit-export` files. A walk that
-holds no entries exits `2`: nothing was verified.
+`--anchor-doc` compares anchor documents with the chains a walk holds (see
+"The anchor bucket"). `--expected-entry-count` applies to a schema-chain walk;
+`--compliance-record` applies to `/audit-export` files. A walk that holds no
+entries exits `2`: nothing was verified.
 
 `--report-format json` emits a single JSON object (not NDJSON), including for
 input errors, so a machine consumer always gets something parseable.
@@ -517,6 +534,10 @@ agledger-verify ./vault-dump-2026-12-04-093000 --anchor-doc ./anchors \
 
 # An export carries its own (checkpointEvidence.anchorsJudgedThroughIat).
 agledger-verify export.json --anchor-doc ./anchors --trust-anchor sha256:<hex>
+
+# An export walk carries none: give the time its last page was read.
+agledger-verify bulk-walk/ --anchor-doc ./anchors \
+  --as-of 2026-12-04T17:26:00Z --trust-anchor sha256:<hex>
 ```
 
 Only the signed checkpoint inside a document is evidence. A document is
@@ -553,6 +574,16 @@ reads exit `4` when nothing else fails. The bucket key each document was
 stored under is read from its path, and the document must name it. A plain
 sync copies the current version of each key: fetch every object version to
 see a fork.
+
+On an export walk, `--as-of` is the read time, as on a dump. A schema-chain
+walk that applies its first page's checkpoint block judges through that
+block's `anchorsJudgedThroughIat` and reads the acknowledgements it lists. A
+chain the walk holds in part is judged only at the positions it holds: an
+anchor outside them reads `chain_held_in_part`, and two anchors of one
+position over different tips still fail `ANCHOR_FORK`. A bulk walk under a
+platform key holds the platform-ops chain; when it holds that chain whole, its
+RESTORE_EPOCH acknowledgements account for what they cover, and otherwise the
+report says no acknowledgement is in reach.
 
 `--compliance-record <file>` takes the response of
 `GET /v1/records/{id}/compliance-records/{complianceRecordId}` (or an array,

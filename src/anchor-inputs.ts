@@ -85,7 +85,7 @@ export function checkAsOf(value: string): string | null {
 
 const iso = (iat: number | null): string => (iat === null ? 'unknown' : new Date(iat * 1000).toISOString());
 
-function verdictLine(v: AnchorVerdict, indent: string, chainKey?: string | null): string {
+export function verdictLine(v: AnchorVerdict, indent: string, chainKey?: string | null): string {
   const where = `${chainKey ? `${chainKey} ` : ''}${v.position === null ? '' : `pos ${v.position} `}`;
   const tag = v.kind === 'agree' ? `agree, ${v.how === 'same_bytes' ? 'same envelope' : 'same tip'}`
     : v.kind === 'disagree' ? v.code

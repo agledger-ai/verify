@@ -128,6 +128,7 @@ describe('parseArgs', () => {
     anchorDocs: [],
     asOf: null,
     complianceRecords: [],
+    checkpoints: [],
   };
 
   it('captures target and defaults to text report format', () => {

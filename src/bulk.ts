@@ -13,15 +13,18 @@ import {
   verifyBulkExport,
   verifySchemaChainExport,
   type AgentPublicKeyJwk,
+  type AnchorDocumentInput,
   type DistrustedKey,
   type ExportChainResult,
   type ExportWalkResultBase,
   type FederationKeyEntry,
   type SuppliedKeyEntry,
+  type VaultCheckpointsPage,
   type VerifyBulkExportResult,
   type VerifySchemaChainExportResult,
+  type WalkAnchorsReport,
 } from '@agledger/verify-core';
-import { checkAsOf } from './anchor-inputs.js';
+import { checkAsOf, verdictLine } from './anchor-inputs.js';
 import {
   cannotVerify,
   consequenceMark,
@@ -173,6 +176,29 @@ export interface WalkInputs {
   distrustedKeys: DistrustedKey[];
   agentKeys: AgentPublicKeyJwk[] | undefined;
   federationKeys: FederationKeyEntry[] | undefined;
+  /** `--anchor-doc` documents, read. */
+  anchorDocuments: AnchorDocumentInput[] | undefined;
+}
+
+/** Read each `--checkpoints` file (a GET /v1/audit-vault/checkpoints page, or an array of pages), or the usage-error message. */
+function loadCheckpointPages(paths: readonly string[]): VaultCheckpointsPage[] | string {
+  const out: VaultCheckpointsPage[] = [];
+  for (const path of paths) {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(readFileSync(path, 'utf-8'));
+    } catch (err) {
+      return `Cannot read --checkpoints ${path}: ${(err as Error).message}`;
+    }
+    const pages = Array.isArray(doc) ? doc : [doc];
+    for (const page of pages) {
+      if (!isObject(page) || !Array.isArray(page['data'])) {
+        return `--checkpoints ${path} is not a page of GET /v1/audit-vault/checkpoints ({ data: [...] }) or an array of them.`;
+      }
+      out.push(page as unknown as VaultCheckpointsPage);
+    }
+  }
+  return out;
 }
 
 type WalkResult = VerifyBulkExportResult | VerifySchemaChainExportResult;
@@ -189,8 +215,19 @@ function walkWithFlags<R extends WalkResult>(r: R): R {
     walk: { ...r.walk, incomplete: r.walk.incomplete.map(walkWording), notes: r.walk.notes.map(walkWording) },
     findings: r.findings.map((f) => ({ ...f, detail: walkWording(f.detail) })),
     ...(r.brokenAt !== undefined ? { brokenAt: { ...r.brokenAt, ...(r.brokenAt.detail !== undefined ? { detail: walkWording(r.brokenAt.detail) } : {}) } } : {}),
-    chains: r.chains.map((c) => ({ ...c, ...(c.sliceReason !== undefined ? { sliceReason: walkWording(c.sliceReason) } : {}), result: exportResultWithFlags(c.result) })),
+    chains: r.chains.map((c) => ({
+      ...c,
+      ...(c.sliceReason !== undefined ? { sliceReason: walkWording(c.sliceReason) } : {}),
+      heldTo: { ...c.heldTo, detail: walkWording(c.heldTo.detail), checkpoints: c.heldTo.checkpoints.map((o) => ({ ...o, detail: walkWording(o.detail) })) },
+      result: exportResultWithFlags(c.result),
+    })),
     readTime: { ...r.readTime, ...(r.readTime.detail !== null ? { detail: walkWording(r.readTime.detail) } : {}) },
+    anchors: {
+      ...r.anchors,
+      acknowledgements: { ...r.anchors.acknowledgements, detail: walkWording(r.anchors.acknowledgements.detail) },
+      verdicts: r.anchors.verdicts.map((v) => ({ ...v, detail: walkWording(v.detail) })),
+    },
+    ...('query' in r ? { query: { ...r.query, detail: walkWording(r.query.detail) } } : {}),
   };
 }
 
@@ -198,9 +235,6 @@ function walkWithFlags<R extends WalkResult>(r: R): R {
 export function verifyWalkCli(pages: PageFile[], parsed: ParsedArgs, inputs: WalkInputs): CliResult {
   const kind = pages[0]?.kind ?? 'bulk';
   const what = kind === 'bulk' ? 'the bulk export (GET /v1/audit-vault/export)' : 'the schema-chain export (GET /v1/audit-vault/schema-chain/export)';
-  if (parsed.anchorDocs.length > 0) {
-    return cannotVerify(`--anchor-doc applies to dump directories and /audit-export files; a walk of ${what} carries no checkpoint read time to judge an anchor by.`, parsed.reportFormat);
-  }
   if (parsed.complianceRecords.length > 0) {
     return cannotVerify('--compliance-record applies to /audit-export files only; give the record\'s GET /v1/records/{id}/audit-export document.', parsed.reportFormat);
   }
@@ -209,6 +243,8 @@ export function verifyWalkCli(pages: PageFile[], parsed: ParsedArgs, inputs: Wal
   }
   const asOfError = parsed.asOf === null ? null : checkAsOf(parsed.asOf);
   if (asOfError !== null) return cannotVerify(asOfError, parsed.reportFormat);
+  const checkpoints = parsed.checkpoints.length > 0 ? loadCheckpointPages(parsed.checkpoints) : undefined;
+  if (typeof checkpoints === 'string') return cannotVerify(checkpoints, parsed.reportFormat);
 
   let publicKeys: Record<string, string> | ReadonlyArray<SuppliedKeyEntry> | undefined;
   if (parsed.keys !== null) {
@@ -228,6 +264,8 @@ export function verifyWalkCli(pages: PageFile[], parsed: ParsedArgs, inputs: Wal
     trustAnchors: inputs.trustAnchors,
     distrustedKeys: inputs.distrustedKeys,
     ...(parsed.asOf !== null ? { exportDate: parsed.asOf } : {}),
+    ...(inputs.anchorDocuments !== undefined ? { anchorDocuments: inputs.anchorDocuments } : {}),
+    ...(checkpoints !== undefined ? { checkpoints } : {}),
   };
   const texts = pages.map((p) => p.text);
   let result: WalkResult;
@@ -288,10 +326,16 @@ export function formatWalkReportText(result: WalkResult, files: readonly string[
     lines.push(`  schema chain      : ${result.orgId === null ? 'the Server-wide registrations' : `org ${result.orgId}`} (${result.orgIdSource === 'signed' ? 'the org id the entries sign' : 'as the pages state it; no entry signs one'}), checkpoint key ${result.checkpointKey}`);
   }
   lines.push(`  chains            : ${chainsSummary(result.chains)}`);
+  lines.push(`  chain ends        : ${endsSummary(result.chains)}`);
+  if (result.kind === 'bulk') {
+    const [first = '', ...rest] = wrapped(`${result.query.established ? `${querySummary(result.query.filter)}, established by ${result.query.source === 'query_hash' ? 'the pages\' queryHash' : 'the walk\'s cursors'}` : `NOT established. ${result.query.detail}`}`, '', 76);
+    lines.push(`  query             : ${first}`, ...rest.map((l) => `    ${l}`));
+  }
   lines.push(`  read time         : ${readTimeSummary(result)}`);
   if (result.readTime.detail !== null) lines.push(...wrapped(result.readTime.detail, '    '));
   lines.push('  key anchoring');
   lines.push(...keyTrustLines(keyTrust, '    ', mark));
+  lines.push(...walkAnchorLines(result.anchors));
   lines.push(`  page findings     : ${result.findings.length}`);
   for (const f of result.findings) lines.push(...wrapped(`[${f.code}] ${f.page === 0 ? '' : `page ${f.page}: `}${f.detail}`, '    '));
   // Every chain reads not anchored without a pin, as the headline says; the
@@ -353,6 +397,39 @@ function chainsSummary(chains: readonly ExportChainResult[]): string {
   const slices = chains.filter((c) => c.extent === 'slice').length;
   const verdicts = ['trusted', 'unanchored', 'unverifiable', 'failed'].filter((v) => by.has(v)).map((v) => `${by.get(v)} ${v}`).join(', ');
   return `${chains.length} (${chains.length - slices} whole, ${slices} held in part): ${verdicts}`;
+}
+
+function endsSummary(chains: readonly ExportChainResult[]): string {
+  const signed = chains.filter((c) => c.heldTo.by === 'signed_checkpoint').length;
+  const listed = chains.reduce((sum, c) => sum + c.heldTo.checkpoints.length, 0);
+  return `each verified through the last position the walk holds; ${signed} of ${chains.length} held there by a signed checkpoint, ${chains.length - signed} by the page content${listed > 0 ? ` (${listed} listed checkpoint${listed === 1 ? '' : 's'} compared)` : ' (--checkpoints holds a chain\'s end to a signed checkpoint)'}`;
+}
+
+function querySummary(filter: VerifyBulkExportResult['query']['filter']): string {
+  if (filter === null) return 'unknown';
+  const parts = [
+    filter.from !== null ? `from ${filter.from}` : null,
+    filter.to !== null ? `to ${filter.to}` : 'no to bound',
+    filter.recordId !== null ? `recordId ${filter.recordId}` : null,
+    filter.agentId !== null ? `agentId ${filter.agentId}` : null,
+  ].filter((x) => x !== null);
+  return parts.join(', ');
+}
+
+/** The anchor lines of a walk's text report. */
+function walkAnchorLines(anchors: WalkAnchorsReport): string[] {
+  if (anchors.applicability === 'skipped_no_input') return ['  anchors           : none given (--anchor-doc reads documents from the anchor bucket)'];
+  const c = anchors.counts;
+  const compared = c.agree + c.disagree + c.accounted;
+  const lines = [
+    ...wrapped(`anchors           : ${anchors.verdicts.length} document(s): agree ${c.agree}, disagree ${c.disagree}, accounted ${c.accounted}, not comparable ${c.notComparable}${compared === 0 ? '; none was compared with a chain, so this run holds nothing to the bucket' : ''}`, '  '),
+    ...wrapped(anchors.judgedThroughIat === null
+      ? 'judged through: no read time given; an anchor at or below a chain\'s last entry held is judged, one above it is listed (give --as-of to judge it)'
+      : `judged through: iat ${anchors.judgedThroughIat} (${new Date(anchors.judgedThroughIat * 1000).toISOString()}), from ${anchors.judgedThroughSource === 'exportDate' ? '--as-of' : 'the checkpoint block'}`, '    '),
+    ...wrapped(`lost history: ${anchors.acknowledgements.detail}`, '    '),
+  ];
+  for (const v of anchors.verdicts) lines.push(...wrapped(verdictLine(v, '', v.chainKey), '    '));
+  return lines;
 }
 
 function readTimeSummary(result: WalkResult): string {

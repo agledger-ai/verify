@@ -144,6 +144,8 @@ export interface ParsedArgs {
   asOf: string | null;
   /** `--compliance-record` paths, each a compliance record response. */
   complianceRecords: string[];
+  /** `--checkpoints` paths, each a GET /v1/audit-vault/checkpoints page or an array of pages. */
+  checkpoints: string[];
 }
 
 export function parseArgs(argv: readonly string[]): ParsedArgs {
@@ -166,6 +168,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     anchorDocs: [],
     asOf: null,
     complianceRecords: [],
+    checkpoints: [],
   };
   const entryCount = (value: string): number => {
     if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
@@ -266,6 +269,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       const value = arg === '--compliance-record' ? takeValue('--compliance-record', argv[++i]) : arg.slice('--compliance-record='.length);
       if (!value) throw new Error('--compliance-record requires a value');
       out.complianceRecords.push(value);
+    } else if (arg === '--checkpoints' || arg.startsWith('--checkpoints=')) {
+      const value = arg === '--checkpoints' ? takeValue('--checkpoints', argv[++i]) : arg.slice('--checkpoints='.length);
+      if (!value) throw new Error('--checkpoints requires a value');
+      out.checkpoints.push(value);
     } else if (arg === '--require-supplied-keys') {
       out.requireSuppliedKeys = true;
     } else if (arg === '--require-out-of-band-keys') {
@@ -294,6 +301,7 @@ Usage:
                   [--allow-after-retirement]
                   [--expected-entry-count <n>]
                   [--anchor-doc <file|dir>]... [--as-of <instant>]
+                  [--checkpoints <file>]...
                   [--compliance-record <file>]...
                   [--report-format text|json]
                   [--keys <file>] [--require-key-id <id>]
@@ -447,7 +455,13 @@ Options:
                               covers it. Every other document is listed as
                               not comparable with its reason and changes no
                               verdict. An export judges only anchors signed at
-                              or before its anchorsJudgedThroughIat. The
+                              or before its anchorsJudgedThroughIat. An export
+                              walk judges through --as-of (a schema-chain walk
+                              through its checkpoint block when it applies
+                              one), judges a chain it holds in part only at
+                              the positions it holds (chain_held_in_part),
+                              and reads acknowledgements from the platform-ops
+                              chain when it holds that chain whole. The
                               bucket key a document was stored under is read
                               from its path, and the document must name it. A
                               plain sync copies the current version of each
@@ -468,6 +482,19 @@ Options:
                               pages' checkpoint blocks when it is not given.
                               Dump directories and export walks: an
                               /audit-export carries its own read time.
+  --checkpoints <file>        A page of GET /v1/audit-vault/checkpoints, or a
+                              JSON array of its pages. Repeatable. Export
+                              walks only. Each signed checkpoint filed under a
+                              chain the walk holds is verified (claim, key,
+                              signature, key window) and held to the entry at
+                              its position: a different payloadHash fails
+                              CHECKPOINT_HASH_MISMATCH, and one signed before
+                              --as-of above the last entry of a chain the walk
+                              holds to its tip fails CHECKPOINT_ROW_MISSING. A
+                              walk verifies each chain through the last
+                              position it holds; a checkpoint of that position
+                              holds the chain's end there, and a chain held
+                              from position 1 to it is whole through it.
   --compliance-record <file>  A compliance record as GET /v1/records/{id}/
                               compliance-records/{complianceRecordId} serves
                               it, an array of them, or the list response.
@@ -1421,7 +1448,10 @@ export function runCli(argv: readonly string[]): CliResult {
   // Page files of the bulk or schema-chain export, or a directory of them.
   const walk = exportWalkFiles(parsed.targets);
   if (typeof walk === 'string') return cannotVerify(walk, parsed.reportFormat);
-  if (walk !== null) return verifyWalkCli(walk, parsed, { trustAnchors, distrustedKeys, agentKeys, federationKeys });
+  if (walk !== null) return verifyWalkCli(walk, parsed, { trustAnchors, distrustedKeys, agentKeys, federationKeys, anchorDocuments });
+  if (parsed.checkpoints.length > 0) {
+    return cannotVerify('--checkpoints applies to export walks (pages of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export); a dump carries its own checkpoints, and an /audit-export embeds its chain\'s latest.', parsed.reportFormat);
+  }
   if (parsed.targets.length > 1) {
     return cannotVerify(`Unexpected positional argument: ${parsed.targets[1]}. More than one target names the page files of one export walk.`, parsed.reportFormat);
   }

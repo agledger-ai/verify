@@ -142,10 +142,14 @@ describe('a bulk export walk', () => {
 
   it('refuses flags that do not apply to it, before reading a verdict', () => {
     const d = copyOf('bulk-ndjson');
+    const notPage = join(dir, 'not-a-page.json');
+    writeFileSync(notPage, '{"checkpointing":{}}');
     for (const [args, message] of [
       [['--expected-entry-count', '69'], /^--expected-entry-count holds one chain's length, and a walk of the bulk export holds many/],
       [['--as-of', 'yesterday'], /^--as-of must be an RFC 3339 instant/],
-      [['--anchor-doc', KEYS], /^--anchor-doc applies to dump directories and \/audit-export files/],
+      [['--compliance-record', KEYS], /^--compliance-record applies to \/audit-export files only/],
+      [['--checkpoints', notPage], /^--checkpoints .* is not a page of GET \/v1\/audit-vault\/checkpoints/],
+      [['--checkpoints', '/nonexistent/checkpoints.json'], /^Cannot read --checkpoints/],
     ] as const) {
       const r = runCli([d, ...args]);
       expect(r.exitCode).toBe(EXIT_CANNOT_VERIFY);
@@ -237,5 +241,26 @@ describe('the bin on a walk', () => {
     const failed = run([schema, '--trust-anchor', PIN, '-f', 'json']);
     expect(failed.status).toBe(EXIT_VERIFICATION_FAILED);
     expect((JSON.parse(failed.stdout) as { verdict: string }).verdict).toBe('failed');
+  });
+
+  it('holds chain ends to a page of signed checkpoints the Server served', () => {
+    const bulk = copyOf('bulk-ndjson');
+    const listed = join(LIVE, 'checkpoints.json');
+    const held = run([bulk, '--trust-anchor', PIN, '--checkpoints', listed]);
+    expect(held.status).toBe(EXIT_OK);
+    expect(held.stdout).toMatch(/query {13}: /);
+    expect(held.stdout).toMatch(/chain ends {8}: .* 9 of 26 held there by a signed checkpoint/);
+    const json = JSON.parse(run([bulk, '--trust-anchor', PIN, '--checkpoints', listed, '-f', 'json']).stdout) as {
+      chains: Array<{ heldTo: { by: string } }>;
+    };
+    expect(json.chains.filter((c) => c.heldTo.by === 'signed_checkpoint')).toHaveLength(9);
+
+    const edited = join(dir, 'checkpoints-edited.json');
+    const page = JSON.parse(readFileSync(listed, 'utf8')) as { data: Array<Record<string, unknown>> };
+    const row = page.data.find((r) => r['chain'] === 'record')!;
+    row['payloadHash'] = 'ab'.repeat(32);
+    writeFileSync(edited, JSON.stringify(page));
+    const r = run([bulk, '--trust-anchor', PIN, '--checkpoints', edited, '-f', 'json']);
+    expect(r.status).toBe(EXIT_VERIFICATION_FAILED);
   });
 });
