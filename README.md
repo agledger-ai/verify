@@ -117,7 +117,7 @@ produced a result.
 | `0` | Verified. No failures. The verdict says whether the keys were anchored: `trusted` with a `--trust-anchor`, `unanchored` without one. |
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
 | `2` | Could NOT verify. The input was missing, unreadable, or malformed (a mistyped pin included); no verdict was reached. |
-| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"). The JSON `verdict` is `unanchored`. |
+| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
 `3` is neither: the run found no failure, but you asked for a pin and it did not
@@ -325,6 +325,19 @@ key before it, through each succession's ML-DSA half. A walk pinned to a
 classical key stops there, holds nothing to a seal, reads the entries under
 later ML-DSA keys as unanchored, and says in a note under `key anchoring`
 which key to pin.
+
+**A pin held since before the upgrade.** A pin taken while the Server signed
+with Ed25519, ES256 or ES384 does not reach the ML-DSA key it handed over to,
+so the ML-DSA key, what it signed and the retirement it signed for the old key
+read as not anchored (`CHAIN_SIGNING_KEY_UNANCHORED`, `KEY_CLOSURE_INVALID`).
+When the same input verifies with the handed-over key pinned as well, nothing
+else is wrong: the headline is `[NOT ANCHORED]` with a sentence saying so, the
+key anchoring section lists the key under `handed to`, the findings are listed
+as following from the old pin, and the exit code is `3`. In JSON, `verdict` is
+`unanchored`, `ok` or `valid` stays `false`, and `keyTrust.successorPins`
+names the keys. Confirm the Server's current pin with its operator before
+using it, since the key named comes from the artifact, and run again with it.
+Anything else wrong beside the old pin still reads `[FAIL]`, exit `1`.
 
 A Server that signs with ES384 throughout (a FIPS host) writes no seal, and a
 run with no `--trust-anchor`, or one whose walk reaches no ML-DSA key, is held

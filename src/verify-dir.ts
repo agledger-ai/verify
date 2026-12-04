@@ -61,5 +61,6 @@ export function verifyDumpStreaming(
     verifyOrgAdminReadsChains(companions.orgAdminReads, companions.orgAdminReadsCheckpoints, keys),
     keys,
     () => verifyDumpStreaming(dumpDir, filenames, withoutPin(options)).ok,
+    (trustAnchors) => verifyDumpStreaming(dumpDir, filenames, { ...options, trustAnchors }).ok,
   );
 }

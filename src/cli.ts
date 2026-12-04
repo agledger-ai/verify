@@ -15,7 +15,7 @@
  *      as not anchored without one)
  *   1  VERIFICATION FAILED, the chain or log does not hold up
  *   2  COULD NOT VERIFY, the input could not be read or parsed at all
- *   3  NOT ANCHORED, a --trust-anchor was given and nothing anchored to it
+ *   3  NOT ANCHORED, a --trust-anchor was given and did not anchor the run
  *
  * Collapsing those into a single nonzero code is what made an oversized vault
  * look like a tamper alarm. A gate wired to "nonzero means the chain is broken"
@@ -34,6 +34,7 @@ import {
   assertNotPinnedAndDistrusted,
   parseDistrustedKeys,
   parseTrustAnchors,
+  pinPredatesDetail,
   verifyAuditExport,
   normalizeFederationKey,
   type AccountedEntry,
@@ -59,7 +60,9 @@ export const EXIT_VERIFICATION_FAILED = 1;
  *  reached, which is NOT the same as a failed verdict. */
 export const EXIT_CANNOT_VERIFY = 2;
 
-/** Nothing failed, but a --trust-anchor was given and the run did not anchor to
+/** A --trust-anchor was given and the run did not anchor to it: nothing failed
+ *  without the pin, or the pin is a classical key from before the Server moved
+ *  to ML-DSA and nothing failed with the keys it handed over to pinned beside
  *  it. Not tampering evidence, and not a pass: the pin the caller asked for was
  *  not met. */
 export const EXIT_NOT_ANCHORED = 3;
@@ -416,7 +419,12 @@ Exit codes:
   3  NOT ANCHORED: a --trust-anchor was given and nothing anchored to it
      (nothing fails without the pin, but the pin was not met: an artifact
      from another Server, or a forged one carrying its own keys, ends here),
-     or entries rest on an Ed25519, ES256 or ES384 key no history seal covers
+     or the pin is an Ed25519, ES256 or ES384 key from before the Server moved
+     to ML-DSA, and everything verifies once the ML-DSA key it handed over to
+     is pinned as well (the findings that follow from the old pin are listed,
+     and none is evidence of tampering: confirm the current pin with the
+     operator and run again with it), or entries rest on an Ed25519, ES256 or
+     ES384 key no history seal covers
 
 Codes 1 and 2 mean opposite things. Treat only 1 as evidence of tampering.
 `;
@@ -601,6 +609,35 @@ function agentSignatureSummary(
 }
 
 /**
+ * Whether a run failed only because its pin is a classical key from before the
+ * Server moved to ML-DSA: verify-core read it `unanchored`, not valid, with
+ * the keys the pin handed over to named. Its findings are consequences of the
+ * pin, and the report lists them as such.
+ */
+function pinPredatesUpgrade(verdict: Verdict, keyTrust: KeyTrustReport, valid: boolean): boolean {
+  return verdict === 'unanchored' && !valid && keyTrust.successorPins.length > 0;
+}
+
+/** What a stale-pin report says beside the findings that follow from the pin. */
+const FROM_STALE_PIN = 'follows from the old pin, as the headline says; not evidence of tampering';
+
+/** Prose wrapped to the report's width, each line indented. */
+function wrapped(text: string, indent: string, width = 96): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(/\s+/)) {
+    if (line !== '' && indent.length + line.length + 1 + word.length > width) {
+      lines.push(indent + line);
+      line = word;
+    } else {
+      line = line === '' ? word : `${line} ${word}`;
+    }
+  }
+  if (line !== '') lines.push(indent + line);
+  return lines;
+}
+
+/**
  * The headline. `unanchored` gets its own words so that a run which found
  * nothing wrong but anchored nothing can never be read, or grepped, as a
  * trusted PASS.
@@ -618,6 +655,12 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
       `[FAIL] AGLedger offline verification (${kind})`,
       '  Verification FAILED: the chain, the read log or the key statements do not hold up.',
       '  Each finding is listed below.',
+    ];
+  }
+  if (pinPredatesUpgrade(verdict, keyTrust, valid)) {
+    return [
+      `[NOT ANCHORED] AGLedger offline verification (${kind})`,
+      ...wrapped(`${pinPredatesDetail(keyTrust.successorPins)} The findings below follow from the old pin alone and are listed as such.`, '  '),
     ];
   }
   if (!valid) {
@@ -657,7 +700,7 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
 }
 
 /** The key-anchoring section, shared by the dump and export reports. */
-function keyTrustLines(keyTrust: KeyTrustReport, indent: string): string[] {
+function keyTrustLines(keyTrust: KeyTrustReport, indent: string, staleFindings = false): string[] {
   if (keyTrust.status === 'no_anchor') {
     return [`${indent}status      : NOT RUN (no --trust-anchor given; no key is anchored)`];
   }
@@ -671,17 +714,31 @@ function keyTrustLines(keyTrust: KeyTrustReport, indent: string): string[] {
   if (keyTrust.undecidedKeyIds.length > 0) {
     lines.push(`${indent}undecided   : ${ids(keyTrust.undecidedKeyIds)} (reached only through a signature this host cannot compute)`);
   }
-  lines.push(`${indent}findings    : ${keyTrust.findings.length}`);
+  if (keyTrust.successorPins.length > 0) {
+    lines.push(`${indent}handed to   : ${keyTrust.successorPins.join(', ')} (ML-DSA, from a pinned key; a classical pin does not reach it)`);
+  }
+  lines.push(`${indent}findings    : ${keyTrust.findings.length}${staleFindings && keyTrust.findings.length > 0 ? ` (each ${FROM_STALE_PIN})` : ''}`);
   for (const f of keyTrust.findings) {
     lines.push(`${indent}  [${f.code}] ${f.keyId === null ? '' : `key ${f.keyId}: `}${f.detail}`);
   }
   for (const n of keyTrust.notes) {
-    lines.push(`${indent}  note: ${n.keyId === null ? '' : `key ${n.keyId}: `}${n.detail}`);
+    lines.push(`${indent}  note: ${n.keyId === null ? '' : `key ${n.keyId}: `}${confirmBeforePinning(n.detail)}`);
   }
   for (const n of keyTrust.accounted) {
     lines.push(`${indent}  accounted for: ${n.keyId === null ? '' : `key ${n.keyId}: `}${n.detail}`);
   }
   return lines;
+}
+
+/**
+ * A note that tells the reader to pin a key names a key the artifact itself
+ * carries, and an artifact re-signed under someone else's keys names theirs.
+ * The report adds that the key is confirmed with the operator first.
+ */
+function confirmBeforePinning(detail: string): string {
+  return /\bPin sha256:[0-9a-f]{64}\b/.test(detail)
+    ? `${detail} That key is named by the artifact: confirm it is the Server's pin with its operator before pinning it.`
+    : detail;
 }
 
 function accountedChainName(a: AccountedEntry): string {
@@ -693,9 +750,11 @@ function accountedChainName(a: AccountedEntry): string {
 export function formatDumpReportText(report: VerifyReport, options: TextReportOptions = {}): string {
   const lines: string[] = [];
   lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.vault.unsealedKeys.length));
+  const stale = pinPredatesUpgrade(report.verdict, report.keyTrust, report.ok);
+  const fromStalePin = (count: number) => (stale && count > 0 ? ` (each ${FROM_STALE_PIN})` : '');
   lines.push('');
   lines.push('key anchoring');
-  lines.push(...keyTrustLines(report.keyTrust, '  '));
+  lines.push(...keyTrustLines(report.keyTrust, '  ', stale));
   lines.push('');
   lines.push('audit_vault chain');
   lines.push(`  records     : ${report.vault.recordCount}`);
@@ -719,7 +778,7 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   );
   if (sealLine !== null) lines.push(`  history seal: ${sealLine}`);
   lines.push(...report.vault.unsealedKeys.map((k) => unsealedKeyLine(k, '    ', 'dump')));
-  lines.push(`  failures    : ${report.vault.failureCount}`);
+  lines.push(`  failures    : ${report.vault.failureCount}${fromStalePin(report.vault.failureCount)}`);
   lines.push(...failureLines(report.vault.failures, report.vault.failureCount, '    '));
   if (report.vault.accountedCount > 0) {
     // Signed by a key the operator distrusts, before a key the walk trusts
@@ -747,7 +806,7 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   for (const w of report.orgAdminReads.witnessCosignedCheckpoints) {
     lines.push(`    checkpoint=${w.checkpointId} witnessKeyId=${w.witnessKeyId} (signature recorded, not verified)`);
   }
-  lines.push(`  failures         : ${report.orgAdminReads.failureCount}`);
+  lines.push(`  failures         : ${report.orgAdminReads.failureCount}${fromStalePin(report.orgAdminReads.failureCount)}`);
   lines.push(
     ...failureLines(report.orgAdminReads.failures, report.orgAdminReads.failureCount, '    '),
   );
@@ -766,6 +825,7 @@ export function formatExportReportText(
 ): string {
   const lines: string[] = [];
   lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.historySeal.unsealedKeys.length));
+  const stale = pinPredatesUpgrade(result.verdict, result.keyTrust, result.valid);
   lines.push('');
   lines.push(`  record            : ${result.recordId}`);
   lines.push(`  entries           : ${result.verifiedEntries}/${result.totalEntries} verified`);
@@ -783,7 +843,7 @@ export function formatExportReportText(
   // from the same Server alike. Only the walk from a pin says a key is trusted,
   // so that is what the report states beside the provenance counters.
   lines.push('  key anchoring');
-  lines.push(...keyTrustLines(result.keyTrust, '    '));
+  lines.push(...keyTrustLines(result.keyTrust, '    ', stale));
   lines.push(
     `  agent signatures  : ${agentSignatureSummary(result.agentSignatures, result.optionalChecks.agent_signature, options.agentKeysSupplied ?? false, 0, !result.valid)}`,
   );
@@ -800,7 +860,7 @@ export function formatExportReportText(
   if (sealLine !== null) lines.push(`  history seal      : ${sealLine}`);
   lines.push(...result.historySeal.unsealedKeys.map((k) => unsealedKeyLine(k, '    ', 'export')));
   if (result.brokenAt) {
-    lines.push(`  broken at pos ${result.brokenAt.position}: [${result.brokenAt.code}] ${result.brokenAt.detail ?? ''}`);
+    lines.push(`  broken at pos ${result.brokenAt.position}: [${result.brokenAt.code}] ${result.brokenAt.detail ?? ''}${stale ? ` (${FROM_STALE_PIN})` : ''}`);
   }
   // A PASS must not be read as vouching for unsigned display projections
   // (e.g. actorDisplayName). The attribution the export's guide points at

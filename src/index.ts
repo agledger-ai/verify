@@ -80,6 +80,7 @@ export {
   applyKeyTrust,
   parseTrustAnchors,
   parseDistrustedKeys,
+  pinPredatesDetail,
   spkiSha256,
   ACCOUNTED_ENTRY_CODE,
 } from '@agledger/verify-core';

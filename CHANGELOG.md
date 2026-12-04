@@ -25,6 +25,7 @@ Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and
 
 ### Changed
 
+- **A pin held since before the Server moved to ML-DSA reads not anchored, exit `3`, where it read failed.** A `--trust-anchor` on an Ed25519, ES256 or ES384 key does not reach the ML-DSA key it handed over to, so the entries, closure and seal under the ML-DSA key fail from that pin alone. When everything verifies with the handed-over key pinned as well, the report now says that in its headline (verify-core's `pinPredatesDetail`), names the key under `handed to`, lists the findings as following from the old pin, and exits `3` with `verdict` `unanchored` and `keyTrust.successorPins` in JSON. Dumps and `/audit-export` files alike; `assembleReport` takes an optional rerun for it, and `pinPredatesDetail` is re-exported from verify-core. Anything else wrong beside the old pin still fails, exit `1`. A note that names a key to pin now adds that the key comes from the artifact and is confirmed with the operator first.
 - **A page of `GET /v1/audit-vault/export` or `GET /v1/audit-vault/schema-chain/export` is refused by name.** `agledger-verify <file>` exits `2` with the sentence verify-core gives for it, in text or as JSON under `--report-format json`, and reaches no verdict. A file that is neither a dump directory nor an `/audit-export` document now gets a one-line pointer to `--help` in place of the whole help text, and its message also arrives as JSON under `--report-format json`; the exit code is unchanged. `auditVaultExportKind` and `NOT_A_RECORD_EXPORT` are re-exported from verify-core.
 - **The `agentKeys` option of `verifyDump` and `verifyDumpStreaming` takes an entry wrapped as `{ publicKeyJwk: {...} }`** as well as a bare JWK, as `--agent-keys` always has. The `AgentKeyEntry` type is re-exported from verify-core.
 - **A key-history statement that does not verify takes no part.** `--federation-key-history` used to refuse a history holding any statement that does not verify. It now leaves that statement out, with the keys it alone links, and refuses the history only when it admits none of the keys given by `--federation-key` for that hub.
@@ -33,6 +34,7 @@ Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and
 
 ### Fixed
 
+- **`agledger-verify <target> | head` exits quietly** with the run's exit code when the reader closes the pipe, where it printed a Node stack trace for the unhandled `EPIPE`.
 - **`agledger-verify` writes the whole report to a pipe.** A report larger than the pipe's buffer (a JSON report on a dump with many failures or accounted entries) was cut off when read through a pipe, as with `agledger-verify ./dump -f json | jq`, because the process exited before stdout drained. It now exits once the report is written, with the same exit code.
 
 ## [2.2.0] - 2026-11-23

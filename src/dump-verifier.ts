@@ -1391,18 +1391,20 @@ export function assembleReport(
   orgAdminReads: TenantAdminReadsReport,
   keys: DumpKeyTrust,
   passesUnpinned?: () => boolean,
+  passesPinnedOn?: (trustAnchors: string[]) => boolean,
 ): VerifyReport {
   // Under a walk every key a vault signature verifies against is anchored, so
   // the signed entries are the anchored signatures; with none, the pin proves
   // nothing and a pass is not trusted. A pinned dump that fails only because
-  // the pin reaches none of its keys, and passes without it, is `unanchored`
-  // (see verdictOf).
+  // the pin reaches none of its keys, and passes without it, is `unanchored`,
+  // and so is one whose classical pin predates the move to ML-DSA and that
+  // passes with the keys it handed over to pinned beside it (see verdictOf).
   const keyTrust = settleKeyTrust(keys.report, vault.signedEntries);
   const failed = vault.failureCount > 0 || orgAdminReads.failureCount > 0 || keyTrust.findings.length > 0;
   // An unsealed key rests on its classical signatures alone, which no ML-DSA
   // key vouches for: such a report is never `trusted`. A key lands in
   // `unsealedKeys` through an entry or a checkpoint it signed.
-  const verdict = sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned), { unsealed: vault.unsealedKeys.length });
+  const verdict = sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length });
   return {
     ok: !failed,
     verdict,
@@ -1427,6 +1429,7 @@ export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyR
     verifyOrgAdminReadsChains(dump.orgAdminReads, dump.orgAdminReadsCheckpoints, keys),
     keys,
     () => verifyDump(dump, withoutPin(options)).ok,
+    (trustAnchors) => verifyDump(dump, { ...options, trustAnchors }).ok,
   );
 }
 

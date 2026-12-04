@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 import { batchChainKey } from '../src/batches.js';
 import { runCli } from '../src/cli.js';
+import { pinPredatesDetail } from '@agledger/verify-core';
 import { verifyDump } from '../src/dump-verifier.js';
 import type { HistorySealDump, HistorySealLeafDump } from '../src/history-seals.js';
 import type { Dump, FailureCode, VerifyReport } from '../src/types.js';
@@ -407,6 +408,36 @@ describe('a dump whose classical entries are held to the history seal', () => {
     expect(report.vault).toMatchObject({ sealedEntries: 0, unsealedEntries: 0, historySealCount: 1 });
     const text = runCli([onDisk(b.dump)]);
     expect(text.stdout).toContain('history seal: seals=1 (not checked: no --trust-anchor was given');
+  });
+
+  it('a pin on the classical key from before the move to ML-DSA reads unanchored, exit 3, and names the key to pin', () => {
+    const b = sealed();
+    const old = `sha256:${b.classical.digest}`;
+    const report = verifyDump(b.dump, { trustAnchors: [old] });
+    expect(report.ok).toBe(false);
+    expect(report.verdict).toBe('unanchored');
+    expect(report.keyTrust.successorPins).toEqual([b.pin]);
+    expect(verifyDump(b.dump, { trustAnchors: [old, b.pin] }).verdict).toBe('trusted');
+    const dir = onDisk(b.dump);
+    expect(verifyDumpStreaming(dir, undefined, { trustAnchors: [old] }).verdict).toBe('unanchored');
+    const text = runCli([dir, '--trust-anchor', old]);
+    expect(text.exitCode).toBe(3);
+    expect(text.stdout).toMatch(/^\[NOT ANCHORED\] AGLedger offline verification \(dump\)/);
+    expect(text.stdout.replaceAll(/\s+/g, ' ')).toContain(pinPredatesDetail([b.pin]));
+    expect(text.stdout).toContain('(each follows from the old pin, as the headline says; not evidence of tampering)');
+    const json = JSON.parse(runCli([dir, '--trust-anchor', old, '-f', 'json']).stdout) as VerifyReport;
+    expect(json.verdict).toBe('unanchored');
+    expect(json.keyTrust.successorPins).toEqual([b.pin]);
+    expect(runCli([dir, '--trust-anchor', old, '--trust-anchor', b.pin]).exitCode).toBe(0);
+  });
+
+  it('a stale pin excuses nothing else: a chain above its sealed tip still fails, exit 1', () => {
+    const b = sealed({ sealedAtA: 2 });
+    const old = `sha256:${b.classical.digest}`;
+    const report = verifyDump(b.dump, { trustAnchors: [old] });
+    expect(report.keyTrust.successorPins).toEqual([b.pin]);
+    expect(report.verdict).toBe('failed');
+    expect(runCli([onDisk(b.dump), '--trust-anchor', old]).exitCode).toBe(1);
   });
 
   it('a walk pinned to the classical key reaches no ML-DSA key, so it is held to no seal', () => {
