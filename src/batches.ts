@@ -42,6 +42,8 @@ export interface BatchLeafDump {
 const SCHEMA_CHAIN_PREFIX = 'schema:';
 const SCHEMA_CHECKPOINT_NAMESPACE = 'agledger:schema-chain-checkpoint:v1';
 const HEX64 = /^[0-9a-f]{64}$/;
+/** 0000-01-01T00:00:00Z, the earliest instant an RFC 3339 string can spell. */
+const YEAR_ZERO_MS = -62_167_219_200_000;
 
 /**
  * The uuid a chain's batch leaves hash, from the chain key the dump groups
@@ -110,7 +112,9 @@ export class DumpBatches {
       const at = typeof h.created_at === 'string' ? Date.parse(h.created_at) : Number.NaN;
       if ((state === 'ok' || state === 'accounted') && !Number.isNaN(at) && !(at <= newest)) newest = at;
     }
-    this.pendingSince = Number.isNaN(newest) ? null : new Date(newest - BATCH_PENDING_GRACE_SECONDS * 1000).toISOString();
+    // A head dated so early that the grace starts before year 0000 dates nothing.
+    const graceStart = newest - BATCH_PENDING_GRACE_SECONDS * 1000;
+    this.pendingSince = Number.isNaN(newest) || graceStart < YEAR_ZERO_MS ? null : new Date(graceStart).toISOString();
     for (const leaf of leaves) {
       if (typeof leaf?.chain_key !== 'string' || !Number.isSafeInteger(leaf.chain_position)) continue;
       const chain = leaf.chain_key.toLowerCase();
