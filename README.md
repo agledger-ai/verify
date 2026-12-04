@@ -63,6 +63,7 @@ agledger-verify <target>... [--trust-anchor sha256:<hex>]...
                 [--allow-after-retirement]
                 [--expected-entry-count <n>]
                 [--anchor-doc <file|dir>]... [--as-of <instant>]
+                [--checkpoints <file>]...
                 [--compliance-record <file>]...
                 [--report-format text|json]
                 [--keys <file>] [--require-key-id <id>]
@@ -122,7 +123,8 @@ verified and held to the entry at its position, and a chain held from position
 agledger-verify bulk-walk/ --checkpoints checkpoints.json \
   --anchor-doc ./anchors --trust-anchor sha256:<hex>
 ```
- The schema chain is also held to the
+
+The schema chain is also held to the
 org id its entries sign, to the checkpoint key derived from that org, and, on
 a whole walk, to its first page's total and checkpoint.
 

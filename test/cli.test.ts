@@ -330,6 +330,21 @@ describe('runCli (dump-dir end-to-end)', () => {
     expect(result.stdout).toContain('Usage:');
   });
 
+  it('the README synopsis is the --help usage block, and names every option the help lists', () => {
+    const help = runCli(['--help']).stdout;
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf-8');
+    const usage = help.slice(help.indexOf('Usage:\n') + 'Usage:\n'.length, help.indexOf('\n\n', help.indexOf('Usage:')));
+    const synopsis = /## CLI\n\n```bash\n([\s\S]*?)\n```/.exec(readme)?.[1];
+    const words = (s: string) => s.split(/\s+/).filter(Boolean);
+    expect(synopsis).toBeDefined();
+    expect(words(synopsis!)).toEqual(words(usage));
+    const options = help.slice(help.indexOf('\nOptions:\n'));
+    for (const flag of new Set(options.match(/^ {2}--[a-z-]+/gm)!.map((f) => f.trim()))) {
+      if (flag === '--help' || flag === '--version') continue;
+      expect(synopsis, flag).toContain(flag);
+    }
+  });
+
   it('prints its version and verify-core\'s on --version and exits 0', () => {
     const own = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as { version: string }).version;
     for (const flag of ['--version', '-V']) {
@@ -537,7 +552,7 @@ describe('runCli key-policy flags (conformance corpus)', () => {
     try {
       const r = runCli([d, '--expected-entry-count', '3']);
       expect(r.exitCode).toBe(EXIT_CANNOT_VERIFY);
-      expect(r.stderr + r.stdout).toContain('--expected-entry-count applies to /audit-export files only');
+      expect(r.stderr + r.stdout).toContain('--expected-entry-count applies to /audit-export files and schema-chain walks');
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
@@ -602,7 +617,7 @@ describe('runCli key-policy flags (conformance corpus)', () => {
   it('rejects key-policy flags on a dump directory', () => {
     const result = runCli([CONFORMANCE, '--keys', oobKeys]);
     expect(result.exitCode).toBe(EXIT_CANNOT_VERIFY);
-    expect(result.stderr).toContain('/audit-export files only');
+    expect(result.stderr).toContain('apply to /audit-export files and export walks');
   });
 });
 

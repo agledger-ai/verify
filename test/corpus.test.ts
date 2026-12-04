@@ -523,7 +523,7 @@ describe('CLI auto-detect: export-file path branches to verify-core', () => {
       writeFileSync(file, JSON.stringify({ hello: 'world' }));
       const result = runCli([file]);
       expect(result.exitCode).toBe(EXIT_CANNOT_VERIFY);
-      expect(result.stderr).toContain('neither a dump directory nor an /audit-export');
+      expect(result.stderr).toContain('is not a dump directory, a record\'s audit export (exportMetadata + entries), nor a page of a walk of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

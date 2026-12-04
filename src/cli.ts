@@ -350,7 +350,8 @@ Options:
                               read-log row signed by a key they do not reach
                               fails (CHAIN_SIGNING_KEY_UNANCHORED and its
                               checkpoint and read-log counterparts). Applies
-                              to a dump directory and to an /audit-export file.
+                              to a dump directory, an /audit-export file and
+                              an export walk.
   --distrusted-key            A key the operator distrusts, as in the Server's
                               VAULT_DISTRUSTED_KEYS: sha256:<64 hex>,
                               optionally @<RFC 3339 instant>. Repeat it once
@@ -383,7 +384,8 @@ Options:
                               checks what the peer asserted from this
                               Server's export alone. A failure is
                               CHAIN_FEDERATION_WIRE_INVALID. Applies to a dump
-                              directory and to an /audit-export file. Name a
+                              directory, an /audit-export file and an export
+                              walk. Name a
                               hub twice to pin a second key no succession
                               links to the first: one listed linked: false, or
                               one its history does not list at all.
@@ -407,8 +409,8 @@ Options:
                               flag accepts it and counts it as after
                               retirement, for a peer that kept signing
                               briefly after rotating because its process had
-                              not restarted. Applies to a dump directory and
-                              to an /audit-export file.
+                              not restarted. Applies to a dump directory, an
+                              /audit-export file and an export walk.
   --agent-keys                Path to a JSON file holding the public keys of
                               agent certs (ML-DSA-87, ML-DSA-65 or P-384; Ed25519
                               for a cert issued before Server 4.0.0): a JWK, a list of JWKs, or a
@@ -421,9 +423,11 @@ Options:
                               offline, and fails CHAIN_AGENT_SIGNATURE_INVALID
                               if it does not verify. Applies to a dump
                               directory (added to the cert keys the dump
-                              itself signs) and to an /audit-export file.
+                              itself signs), an /audit-export file and an
+                              export walk.
   --keys, -k                  Path to a JSON file holding supplied public
-                              keys, for an /audit-export file. Accepts a
+                              keys, for an /audit-export file or an export
+                              walk. Accepts a
                               {keyId: SPKI-DER-base64} map, a
                               [{keyId, publicKey, ...}] list, or the raw
                               GET /v1/verification-keys response envelope
@@ -1478,13 +1482,13 @@ export function runCli(argv: readonly string[]): CliResult {
     if (asOfError !== null) return cannotVerify(asOfError, parsed.reportFormat);
     if (parsed.expectedEntryCount !== null) {
       return cannotVerify(
-        '--expected-entry-count applies to /audit-export files only; a dump holds every chain of the installation, each held to its own checkpoints.',
+        '--expected-entry-count applies to /audit-export files and schema-chain walks; a dump holds every chain of the installation, each held to its own checkpoints.',
         parsed.reportFormat,
       );
     }
     if (hasKeyPolicyFlags) {
       return cannotVerify(
-        '--keys / --require-key-id / --require-supplied-keys apply to /audit-export files only; a dump directory carries its own signed key history (vault_signing_keys.ndjson and vault_key_statements.ndjson). Pin it with --trust-anchor.',
+        '--keys / --require-key-id / --require-supplied-keys apply to /audit-export files and export walks; a dump directory carries its own signed key history (vault_signing_keys.ndjson and vault_key_statements.ndjson). Pin it with --trust-anchor.',
         parsed.reportFormat,
       );
     }
@@ -1558,7 +1562,7 @@ export function runCli(argv: readonly string[]): CliResult {
   }
   if (!looksLikeAuditExport(parsedJson)) {
     return cannotVerify(
-      `${parsed.target} is neither a dump directory nor an /audit-export JSON document (expected exportMetadata + entries). Run agledger-verify --help for usage.`,
+      `${parsed.target} is not a dump directory, a record's audit export (exportMetadata + entries), nor a page of a walk of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export. Run agledger-verify --help for usage.`,
       parsed.reportFormat,
     );
   }
