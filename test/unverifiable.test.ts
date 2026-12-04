@@ -1,0 +1,110 @@
+import { describe, it, expect, vi } from 'vitest';
+import { join } from 'node:path';
+
+/**
+ * A host whose OpenSSL FIPS provider is active: getFips() reports 1 and an
+ * EdDSA verify() throws, everything else is real. A run whose only failures
+ * are the signatures this host could not compute is COULD NOT VERIFY, exit 4;
+ * anything else failing beside them is FAIL, exit 1.
+ */
+vi.mock('node:crypto', async () => {
+  const actual = await vi.importActual<typeof import('node:crypto')>('node:crypto');
+  const isEd25519 = (key: unknown): boolean => {
+    const candidate = key !== null && typeof key === 'object' && 'key' in key ? (key as { key: unknown }).key : key;
+    return candidate !== null && typeof candidate === 'object'
+      && (candidate as { asymmetricKeyType?: string }).asymmetricKeyType === 'ed25519';
+  };
+  return {
+    ...actual,
+    default: actual,
+    getFips: () => 1,
+    verify: (algorithm: unknown, data: unknown, key: unknown, signature: unknown) => {
+      if (isEd25519(key)) {
+        const err: Error & { code?: string } = new Error('error:03000096:digital envelope routines::operation not supported for this keytype');
+        err.code = 'ERR_OSSL_EVP_OPERATION_NOT_SUPPORTED_FOR_THIS_KEYTYPE';
+        throw err;
+      }
+      return (actual.verify as (...a: unknown[]) => boolean)(algorithm, data, key, signature);
+    },
+  };
+});
+
+const { unverifiableDetail } = await import('@agledger/verify-core');
+const { runCli, EXIT_UNVERIFIABLE, EXIT_VERIFICATION_FAILED } = await import('../src/cli.js');
+const { verifyDump } = await import('../src/dump-verifier.js');
+const { buildHappyDump, cloneDump, pinOf } = await import('./fixtures.js');
+type VerifyReport = import('../src/types.js').VerifyReport;
+
+const CORPUS = join(import.meta.dirname, '..', 'testdata', 'conformance');
+const SEALED_DUMP = join(CORPUS, 'dump', 'history-sealed-valid');
+const SEALED_EXPORT = join(CORPUS, 'export', 'history-sealed-valid.json');
+const flat = (text: string) => text.replaceAll(/\s+/g, ' ');
+
+describe('a dump on a host that cannot compute Ed25519', () => {
+  it('is unverifiable, not ok, with every failure listed and counted', () => {
+    const { dump } = buildHappyDump();
+    const report = verifyDump(dump);
+    expect(report.ok).toBe(false);
+    expect(report.verdict).toBe('unverifiable');
+    const total = report.vault.failureCount + report.orgAdminReads.failureCount;
+    expect(report.vault.failureCodes).toEqual(['CHAIN_UNSUPPORTED_ALGORITHM']);
+    expect(report.uncomputable).toEqual({ count: total, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }] });
+  });
+
+  it('pinned on its own key, is unverifiable too', () => {
+    const { dump, key } = buildHappyDump();
+    const report = verifyDump(dump, { trustAnchors: [pinOf(key)] });
+    expect(report.keyTrust.findings).toEqual([]);
+    expect(report.verdict).toBe('unverifiable');
+  });
+
+  it('with one entry altered beside them, is failed', () => {
+    const { dump } = buildHappyDump();
+    const altered = cloneDump(dump);
+    altered.vaultEntries[1]!.payload_hash = 'cc'.repeat(32);
+    const report = verifyDump(altered);
+    expect(report.vault.failureCodes).toContain('CHAIN_UNSUPPORTED_ALGORITHM');
+    expect(report.verdict).toBe('failed');
+  });
+
+  it('reads COULD NOT VERIFY, exit 4, in text and JSON, on the corpus dump of an Ed25519 history', () => {
+    const text = runCli([SEALED_DUMP]);
+    expect(text.exitCode).toBe(EXIT_UNVERIFIABLE);
+    expect(text.exitCode).toBe(4);
+    expect(text.stdout).toMatch(/^\[COULD NOT VERIFY\] AGLedger offline verification \(dump\)/);
+    expect(text.stdout).not.toContain('[FAIL]');
+    expect(text.stdout).toContain('[CHAIN_UNSUPPORTED_ALGORITHM]');
+    const json = JSON.parse(runCli([SEALED_DUMP, '-f', 'json']).stdout) as VerifyReport;
+    expect(json.verdict).toBe('unverifiable');
+    expect(json.ok).toBe(false);
+    expect(json.uncomputable.algorithms).toEqual([{ algorithm: 'Ed25519', cause: 'host' }]);
+    expect(flat(text.stdout)).toContain(unverifiableDetail(json.uncomputable));
+  });
+});
+
+describe('an /audit-export on a host that cannot compute Ed25519', () => {
+  it('reads COULD NOT VERIFY, exit 4, in text and JSON', () => {
+    const text = runCli([SEALED_EXPORT]);
+    expect(text.exitCode).toBe(EXIT_UNVERIFIABLE);
+    expect(text.stdout).toMatch(/^\[COULD NOT VERIFY\] AGLedger offline verification \(audit-export\)/);
+    expect(flat(text.stdout)).toContain('Nothing was found wrong and nothing was verified');
+    expect(text.stdout).toMatch(/broken at pos \d+: \[CHAIN_UNSUPPORTED_ALGORITHM\]/);
+    const json = JSON.parse(runCli([SEALED_EXPORT, '-f', 'json']).stdout) as { verdict: string; valid: boolean; uncomputable: { count: number } };
+    expect(json.verdict).toBe('unverifiable');
+    expect(json.valid).toBe(false);
+    expect(json.uncomputable.count).toBeGreaterThan(0);
+  });
+
+  it('pinned on a key the Ed25519 key handed over to, it fails when the pin does not reach that key', () => {
+    // The ML-DSA pin alone does not reach the Ed25519 key in this vector (a
+    // forced closure cut it off), which fails on any host: a real failure
+    // beside the uncomputed ones keeps the verdict failed.
+    const r = runCli([SEALED_EXPORT, '--trust-anchor', 'sha256:59a2127aa1d5562d8aee04500c773b6262586c9e32534a85f103922f600b4590']);
+    expect(r.exitCode).toBe(EXIT_VERIFICATION_FAILED);
+    expect(r.stdout).toMatch(/^\[FAIL\]/);
+  });
+
+  it('--help documents exit 4', () => {
+    expect(runCli(['--help']).stdout).toMatch(/ 4 {2}COULD NOT VERIFY: the input was read, and this host could not compute/);
+  });
+});

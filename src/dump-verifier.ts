@@ -83,6 +83,8 @@ import {
   sealedVerdict,
   settleKeyTrust,
   trustKeyFromDumpRow,
+  uncomputableAlgorithms,
+  unverifiableVerdict,
   verdictOf,
   verifyChain,
   verifyCoseSign1,
@@ -253,7 +255,17 @@ class CappedSink<T> {
   }
 }
 
-class FailureSink extends CappedSink<Failure> {}
+/** Also keeps every distinct code, and counts the could-not-compute ones. */
+class FailureSink extends CappedSink<Failure> {
+  readonly codes = new Set<FailureCode>();
+  uncomputable = 0;
+
+  override push(item: Failure): void {
+    super.push(item);
+    this.codes.add(item.code);
+    if (item.code === 'CHAIN_UNSUPPORTED_ALGORITHM') this.uncomputable++;
+  }
+}
 
 /**
  * Build the dump's key registry and, given `trustAnchors`, run verify-core's
@@ -866,6 +878,8 @@ export function verifyVaultChains(
     checkpointedChainCount,
     failures: failures.listed,
     failureCount: failures.count,
+    failureCodes: [...failures.codes],
+    uncomputableCount: failures.uncomputable,
     accounted: accounted.listed,
     accountedCount: accounted.count,
     accountedCheckpoints: accountedCheckpoints.listed,
@@ -1375,6 +1389,8 @@ export function verifyOrgAdminReadsChains(
     witnessCosignedCheckpoints,
     failures: failures.listed,
     failureCount: failures.count,
+    failureCodes: [...failures.codes],
+    uncomputableCount: failures.uncomputable,
     accounted: accounted.listed,
     accountedCount: accounted.count,
   };
@@ -1401,13 +1417,24 @@ export function assembleReport(
   // passes with the keys it handed over to pinned beside it (see verdictOf).
   const keyTrust = settleKeyTrust(keys.report, vault.signedEntries);
   const failed = vault.failureCount > 0 || orgAdminReads.failureCount > 0 || keyTrust.findings.length > 0;
-  // An unsealed key rests on its classical signatures alone, which no ML-DSA
+  const failureCodes = [...vault.failureCodes, ...orgAdminReads.failureCodes, ...keyTrust.findings.map((f) => f.code)];
+  const uncomputableCount = vault.uncomputableCount + orgAdminReads.uncomputableCount;
+  // A dump whose only failures are signatures this host or build could not
+  // compute is `unverifiable`, ahead of every reading below. Otherwise an
+  // unsealed key rests on its classical signatures alone, which no ML-DSA
   // key vouches for: such a report is never `trusted`. A key lands in
   // `unsealedKeys` through an entry or a checkpoint it signed.
-  const verdict = sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length });
+  const verdict = unverifiableVerdict(
+    { valid: !failed, failureCodes },
+    () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
+  );
   return {
     ok: !failed,
     verdict,
+    uncomputable: {
+      count: uncomputableCount,
+      algorithms: uncomputableCount === 0 ? [] : uncomputableAlgorithms([...keys.registry.values()].map((k) => k.spkiBase64)),
+    },
     keyTrust,
     vault,
     orgAdminReads,

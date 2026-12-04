@@ -769,3 +769,16 @@ describe('runCli on the HTML audit export (?format=html)', () => {
     expect(twoResult.stdout).toContain('2 <script id=\\"agledger-audit-export\\"> elements');
   });
 });
+
+describe('JSON reports of a dump and an export', () => {
+  it('carry the same keyTrust fields, successorPins included, and uncomputable', () => {
+    const corpus = join(import.meta.dirname, '..', 'testdata', 'conformance');
+    const pin = ['--trust-anchor', 'sha256:9756bc27d1ff53e5bc57ad07f9f5f021ad8069dc4112b247b37f03ab100f2371'];
+    const dump = JSON.parse(runCli([join(corpus, 'dump', 'history-sealed-valid'), ...pin, '-f', 'json']).stdout) as VerifyReport;
+    const exp = JSON.parse(runCli([join(corpus, 'export', 'history-sealed-valid.json'), ...pin, '-f', 'json']).stdout) as VerifyExportResult;
+    expect(Object.keys(dump.keyTrust).sort()).toEqual(Object.keys(exp.keyTrust).sort());
+    expect(dump.keyTrust.successorPins).toEqual(exp.keyTrust.successorPins);
+    expect(dump.uncomputable).toEqual({ count: 0, algorithms: [] });
+    expect(exp.uncomputable).toEqual({ count: 0, algorithms: [] });
+  });
+});

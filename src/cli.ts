@@ -14,12 +14,15 @@
  *   0  verified, no failures (trusted with a --trust-anchor, flagged
  *      as not anchored without one)
  *   1  VERIFICATION FAILED, the chain or log does not hold up
- *   2  COULD NOT VERIFY, the input could not be read or parsed at all
+ *   2  NO VERDICT, the input could not be read or parsed at all
  *   3  NOT ANCHORED, a --trust-anchor was given and did not anchor the run
+ *   4  COULD NOT VERIFY, the input was read, and this host could not compute
+ *      some of its signatures; no entry was refuted
  *
  * Collapsing those into a single nonzero code is what made an oversized vault
  * look like a tamper alarm. A gate wired to "nonzero means the chain is broken"
- * must be able to tell "the evidence is bad" from "I never saw the evidence".
+ * must be able to tell "the evidence is bad" from "I never saw the evidence",
+ * and from "I could not check the evidence here".
  *
  * Text by default; `--report-format json` emits a single JSON object (not
  * NDJSON), including for input errors, so a machine consumer always gets
@@ -31,6 +34,7 @@ import {
   NOT_A_RECORD_EXPORT,
   auditVaultExportKind,
   buildAgentKeyRegistry,
+  unverifiableDetail,
   assertNotPinnedAndDistrusted,
   parseDistrustedKeys,
   parseTrustAnchors,
@@ -46,6 +50,7 @@ import {
   type KeyTrustReport,
   type RecordAuditExportInput,
   type SuppliedKeyEntry,
+  type Uncomputable,
   type VerifyExportResult,
 } from '@agledger/verify-core';
 import { DumpReadError } from './loader.js';
@@ -67,9 +72,15 @@ export const EXIT_CANNOT_VERIFY = 2;
  *  not met. */
 export const EXIT_NOT_ANCHORED = 3;
 
+/** The input was read, and every failure is a signature this host or this
+ *  build could not compute: nothing was refuted and nothing was verified. Not
+ *  tampering evidence, and not a pass. */
+export const EXIT_UNVERIFIABLE = 4;
+
 const EXIT_BY_VERDICT: Readonly<Record<Verdict, number>> = {
   trusted: EXIT_OK,
   unanchored: EXIT_OK,
+  unverifiable: EXIT_UNVERIFIABLE,
   failed: EXIT_VERIFICATION_FAILED,
 };
 
@@ -415,7 +426,7 @@ Exit codes:
   0  verified, no failures (read the verdict: trusted with a --trust-anchor,
      unanchored without one)
   1  verification FAILED (the chain, log, or key statements do not hold up)
-  2  could NOT verify (input missing, unreadable, or malformed; no verdict)
+  2  no verdict (input missing, unreadable, or malformed)
   3  NOT ANCHORED: a --trust-anchor was given and nothing anchored to it
      (nothing fails without the pin, but the pin was not met: an artifact
      from another Server, or a forged one carrying its own keys, ends here),
@@ -425,8 +436,16 @@ Exit codes:
      and none is evidence of tampering: confirm the current pin with the
      operator and run again with it), or entries rest on an Ed25519, ES256 or
      ES384 key no history seal covers
+  4  COULD NOT VERIFY: the input was read, and this host could not compute
+     some of its signatures; no entry was refuted (JSON verdict
+     "unverifiable"). Every failure is CHAIN_UNSUPPORTED_ALGORITHM: an
+     Ed25519 signature on a host whose OpenSSL FIPS provider is active, an
+     ML-DSA signature on a Node.js build without ML-DSA, or an algorithm this
+     verifier build cannot compute. Nothing was found wrong and nothing was
+     verified: re-run on a host whose runtime computes the algorithm, or
+     upgrade the verifier or Node.js. Anything else failing beside them is 1.
 
-Codes 1 and 2 mean opposite things. Treat only 1 as evidence of tampering.
+Codes 1, 2 and 4 mean different things. Treat only 1 as evidence of tampering.
 `;
 
 /**
@@ -642,7 +661,7 @@ function wrapped(text: string, indent: string, width = 96): string[] {
  * nothing wrong but anchored nothing can never be read, or grepped, as a
  * trusted PASS.
  */
-function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, valid: boolean, unsealedKeyCount = 0): string[] {
+function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, valid: boolean, uncomputable: Uncomputable, unsealedKeyCount = 0): string[] {
   if (verdict === 'trusted') {
     return [
       `[PASS] AGLedger offline verification (${kind})`,
@@ -655,6 +674,12 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
       `[FAIL] AGLedger offline verification (${kind})`,
       '  Verification FAILED: the chain, the read log or the key statements do not hold up.',
       '  Each finding is listed below.',
+    ];
+  }
+  if (verdict === 'unverifiable') {
+    return [
+      `[COULD NOT VERIFY] AGLedger offline verification (${kind})`,
+      ...wrapped(`${unverifiableDetail(uncomputable)} ${kind === 'dump' ? 'Each one is listed below as CHAIN_UNSUPPORTED_ALGORITHM.' : 'The first is shown below under "broken at", as CHAIN_UNSUPPORTED_ALGORITHM, and the result lists each one.'}`, '  '),
     ];
   }
   if (pinPredatesUpgrade(verdict, keyTrust, valid)) {
@@ -749,7 +774,7 @@ function accountedChainName(a: AccountedEntry): string {
 
 export function formatDumpReportText(report: VerifyReport, options: TextReportOptions = {}): string {
   const lines: string[] = [];
-  lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.vault.unsealedKeys.length));
+  lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.uncomputable, report.vault.unsealedKeys.length));
   const stale = pinPredatesUpgrade(report.verdict, report.keyTrust, report.ok);
   const fromStalePin = (count: number) => (stale && count > 0 ? ` (each ${FROM_STALE_PIN})` : '');
   lines.push('');
@@ -824,7 +849,7 @@ export function formatExportReportText(
   options: TextReportOptions = {},
 ): string {
   const lines: string[] = [];
-  lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.historySeal.unsealedKeys.length));
+  lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.uncomputable, result.historySeal.unsealedKeys.length));
   const stale = pinPredatesUpgrade(result.verdict, result.keyTrust, result.valid);
   lines.push('');
   lines.push(`  record            : ${result.recordId}`);

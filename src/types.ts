@@ -26,6 +26,7 @@ import type {
   FailureCode as CoreFailureCode,
   KeyTrustReport,
   OptionalCheck,
+  Uncomputable,
 } from '@agledger/verify-core';
 import type { BatchHeadDump, BatchLeafDump } from './batches.js';
 import type { HistorySealDump, HistorySealLeafDump } from './history-seals.js';
@@ -234,6 +235,13 @@ export interface VaultChainsReport {
   failures: Failure[];
   /** Total failures found, including any beyond the cap. */
   failureCount: number;
+  /** Every distinct failure code found, including those of failures beyond the cap. */
+  failureCodes: FailureCode[];
+  /**
+   * How many of `failureCount` are CHAIN_UNSUPPORTED_ALGORITHM: a signature
+   * this host or this build could not compute.
+   */
+  uncomputableCount: number;
   /**
    * Capped sample, oldest first, of entries a distrusted key signed that its
    * `distrustedKeys` entry and a retirement signed by a key the walk trusts
@@ -353,6 +361,10 @@ export interface TenantAdminReadsReport {
   failures: Failure[];
   /** Total failures found, including any beyond the cap. */
   failureCount: number;
+  /** Every distinct failure code found, including those of failures beyond the cap. */
+  failureCodes: FailureCode[];
+  /** How many of `failureCount` are CHAIN_UNSUPPORTED_ALGORITHM (see the vault report). */
+  uncomputableCount: number;
   /** Capped sample of leaves and tree heads set aside. See {@link AccountedReadLogEntry}. */
   accounted: AccountedReadLogEntry[];
   /** Total leaves and tree heads set aside, including any beyond the cap. */
@@ -369,16 +381,32 @@ export interface TenantAdminReadsReport {
  *     written into the database alone would pass. A pass, not a trusted one.
  *     A pinned run that reaches an ML-DSA key reads `unanchored` too when any
  *     entry rests on a classical key no history seal covers
- *     (`vault.unsealedKeys`).
- *   - `failed`: at least one failure (see `failureCount` on each section and
+ *     (`vault.unsealedKeys`). So does a pinned run that failed only because
+ *     the pin was not met, or only because the pin predates the move to
+ *     ML-DSA (`ok` false).
+ *   - `unverifiable`: every failure is a signature this host or this build
+ *     could not compute (CHAIN_UNSUPPORTED_ALGORITHM), and there is at least
+ *     one. Nothing was found wrong and nothing was verified; `ok` is false.
+ *     See `uncomputable`.
+ *   - `failed`: any other failure (see `failureCount` on each section and
  *     `keyTrust.findings`).
  */
-export type Verdict = 'trusted' | 'unanchored' | 'failed';
+export type Verdict = 'trusted' | 'unanchored' | 'unverifiable' | 'failed';
 
 export interface VerifyReport {
-  /** False only for the `failed` verdict. Read `verdict` for whether keys were anchored. */
+  /**
+   * False when anything failed, including on the `unverifiable` verdict and a
+   * pinned `unanchored` one. Read `verdict` for what the run concluded.
+   */
   ok: boolean;
   verdict: Verdict;
+  /**
+   * The signature checks that could not be computed on this host or by this
+   * build, counted over both sections, and the algorithms of the dump's keys
+   * behind them. `unverifiableDetail` from @agledger/verify-core gives the
+   * sentence to show.
+   */
+  uncomputable: Uncomputable;
   /**
    * The key-statement walk: which keys the `trustAnchors` reach, and any
    * finding about the statements themselves (`KEY_STATEMENT_INVALID`,

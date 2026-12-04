@@ -116,12 +116,14 @@ produced a result.
 | --- | --- |
 | `0` | Verified. No failures. The verdict says whether the keys were anchored: `trusted` with a `--trust-anchor`, `unanchored` without one. |
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
-| `2` | Could NOT verify. The input was missing, unreadable, or malformed (a mistyped pin included); no verdict was reached. |
+| `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included). |
 | `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. |
+| `4` | Could NOT verify. The input was read, and this host could not compute some of its signatures; no entry was refuted. Every failure is `CHAIN_UNSUPPORTED_ALGORITHM` (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
 `3` is neither: the run found no failure, but you asked for a pin and it did not
-hold.
+hold. `4` is neither: nothing was found wrong, and nothing was verified, so the
+same input needs a run on another host.
 An audit gate wired to "nonzero means the chain is broken" will otherwise raise
 a tamper alarm over a mistyped path. A gate that needs a trusted verdict reads
 `verdict` from `--report-format json`, or passes `--trust-anchor`.
@@ -163,7 +165,8 @@ retires an anchored key earlier, or with force, than any published closure, as
 the Server's scan grades it), and `CHAIN_KEY_WINDOW_DRIFT` (a registry column that differs from
 the signed window). A key reached only through a statement this host cannot
 compute (Ed25519 history on a FIPS host) is `undecided`, and what it signed is
-`CHAIN_UNSUPPORTED_ALGORITHM`, not tamper.
+`CHAIN_UNSUPPORTED_ALGORITHM`, not tamper (see "Verifying on a FIPS-locked
+host").
 
 When a key has leaked, pass each entry of the operator's
 `VAULT_DISTRUSTED_KEYS` as a `--distrusted-key`: `sha256:<hex>`, optionally
@@ -264,8 +267,8 @@ alone would pass too. The report flags it:
   this is not a trusted verdict and how to get a pin from the operator, and
   `key anchoring` reads `NOT RUN` (a trusted pass is `[PASS]` and a failure
   `[FAIL]`, each with one line saying what it means);
-- JSON: `ok` is `true`, `verdict` is `"unanchored"` (`"trusted"` and
-  `"failed"` are the others), `keyTrust.status` is `"no_anchor"`, and
+- JSON: `ok` is `true`, `verdict` is `"unanchored"` (`"trusted"`,
+  `"unverifiable"` and `"failed"` are the others), `keyTrust.status` is `"no_anchor"`, and
   `vault.optionalChecks.key_anchoring` is `"skipped_no_input"`;
 - exit code `0`.
 
@@ -273,6 +276,37 @@ An `/audit-export` file reads the same way (`verdict` beside verify-core's
 result in JSON). The flags apply to it too, and its statements come from
 `exportMetadata.signingKeyStatements` plus any `statements` on keys passed
 with `--keys`.
+
+### Verifying on a FIPS-locked host
+
+The verifier computes signatures through the host's Node.js runtime. An
+active OpenSSL FIPS provider carries no EdDSA, so on such a host an Ed25519
+signature cannot be computed; a Node.js build without ML-DSA cannot compute an
+ML-DSA one; and an algorithm this build does not implement cannot be computed
+anywhere. Each such signature is `CHAIN_UNSUPPORTED_ALGORITHM`, which is not a
+failed signature: it was never checked.
+
+When every failure of a run is one of these, the run is unverifiable:
+
+- text: the headline is `[COULD NOT VERIFY]`, followed by how many signature
+  checks could not be computed and under which algorithms, that nothing was
+  found wrong and nothing was verified, that this is not evidence of tampering
+  and not a pass, and what to do (re-run on a host whose runtime computes the
+  algorithm, or upgrade the verifier or Node.js). Each failure is still listed;
+- JSON: `verdict` is `"unverifiable"`, `ok` (or `valid` for an export) is
+  `false`, and `uncomputable` gives the count and the algorithms, each with
+  its cause (`host` or `build`);
+- exit code `4`.
+
+Anything else failing beside them (a hash mismatch, a signature that was
+checked and did not verify, a key-statement finding, a count that does not
+hold, a read-log break) makes the run `[FAIL]`, exit `1`. This holds under a
+pin too: a Server that moved from Ed25519 to ES384 keeps its Ed25519 history,
+and with the ES384 key pinned on a FIPS-locked host that history is
+`undecided`, so the run reads `[COULD NOT VERIFY]`, where on a host that
+computes Ed25519 it reads `[PASS]`. The dump and the export are portable and
+the verification is offline: copy them to a host without the restriction and
+run again there.
 
 ### History seal
 
@@ -453,14 +487,16 @@ import { verifyDumpStreaming } from '@agledger/verify';
 const report = verifyDumpStreaming('/path/to/dump', undefined, {
   trustAnchors: ['sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e'],
 });
-console.log(report.verdict); // 'trusted' | 'unanchored' | 'failed'
+console.log(report.verdict); // 'trusted' | 'unanchored' | 'unverifiable' | 'failed'
 if (report.verdict !== 'trusted') {
   console.error(JSON.stringify(report, null, 2));
   process.exit(1);
 }
 ```
 
-`ok` is false only for `failed`. Without `trustAnchors` a clean dump is
+`ok` is false whenever anything failed: on `failed`, on `unverifiable`, and on
+a pinned `unanchored` whose pin was not met or predates the move to ML-DSA.
+Without `trustAnchors` a clean dump is
 `unanchored`, with `keyTrust.status` `no_anchor`: a pass, not a trusted one. `distrustedKeys` takes
 the `VAULT_DISTRUSTED_KEYS` entries, as strings or parsed. A malformed anchor
 or distrusted key throws `TypeError`, as do `distrustedKeys` without
