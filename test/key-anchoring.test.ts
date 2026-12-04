@@ -22,7 +22,8 @@ import {
   signingKeyDump,
 } from './fixtures.js';
 
-const VALID = join(import.meta.dirname, '..', 'testdata', 'conformance', 'dump', 'valid');
+// Server 3.0.0 output, frozen: these tests rewrite its statements and registry columns and pin its vault key.
+const VALID = join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'dump', 'valid');
 const VALID_PIN = 'sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e';
 
 function codes(report: VerifyReport): FailureCode[] {

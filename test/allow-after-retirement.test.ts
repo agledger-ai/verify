@@ -109,7 +109,7 @@ function dumpWithMessage(timestamp: string): string {
 
 /** The conformance export with entry 1 rewritten as a sealed peer message and the chain re-signed under a key this test holds. */
 function exportWithMessage(timestamp: string): string {
-  const exp = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'testdata', 'conformance', 'export', 'valid.json'), 'utf8')) as {
+  const exp = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'export', 'valid.json'), 'utf8')) as {
     entries: Array<{ recordId: string; entryType: string; payload: unknown; integrity: Record<string, unknown> }>;
     exportMetadata: Record<string, unknown>;
   };

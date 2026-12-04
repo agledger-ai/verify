@@ -26,6 +26,7 @@ import {
 } from '../src/loader.js';
 import { MAX_REPORTED_FAILURES, verifyDump } from '../src/dump-verifier.js';
 import { verifyDumpStreaming } from '../src/verify-dir.js';
+import { spkiSha256 } from '@agledger/verify-core';
 import {
   EXIT_CANNOT_VERIFY,
   EXIT_OK,
@@ -39,7 +40,7 @@ const here = import.meta.dirname;
 const CORPUS_DUMPS = join(here, '..', 'testdata', 'conformance', 'dump');
 const VALID_DUMP = join(CORPUS_DUMPS, 'valid');
 /** The corpus vault key, the pin its installer printed. */
-const VALID_PIN = 'sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e';
+const VALID_PIN = `sha256:${spkiSha256(loadDump(VALID_DUMP).signingKeys.find((k) => k.status === 'active')!.public_key)}`;
 
 /** Every dump vector in the conformance corpus, valid and tampered alike. */
 const VECTORS = [

@@ -459,7 +459,8 @@ describe('a relabelled record_id on a dump row', () => {
   // The same case and code as the Python verifier: chains are walked by
   // chain_key, so the row stays in its chain and fails against what it signs.
   it('is CHAIN_PAYLOAD_BINDING_MISMATCH, not a producer-order refusal', () => {
-    const dump = loadDump(join(import.meta.dirname, '..', 'testdata', 'conformance', 'dump', 'valid'));
+    // Server 3.0.0 output, frozen: its record chains hold more than one entry.
+    const dump = loadDump(join(import.meta.dirname, 'fixtures', 'server-3.0.0', 'dump', 'valid'));
     const row = dump.vaultEntries.find((e) => e.record_id !== null && e.chain_key === e.record_id)!;
     const siblings = dump.vaultEntries.filter((e) => e.chain_key === row.chain_key);
     expect(siblings.length).toBeGreaterThan(1);

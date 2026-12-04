@@ -136,19 +136,31 @@ describe('--federation-key-history', () => {
     expect(r.stderr + r.stdout).toMatch(/no --federation-key names that hub/);
   });
 
-  it('is refused when it was altered, or when it never reaches the key you pinned', () => {
+  it('leaves out an altered statement, and is refused when no statement left admits the key you pinned', () => {
     const dir = mkdtempSync(join(tmpdir(), 'fedhist-'));
-    const altered = structuredClone(doc);
-    altered.statements[1]!.payload = altered.statements[1]!.payload.replace('04:22:03', '04:21:03');
-    const path = join(dir, 'altered.json');
-    writeFileSync(path, JSON.stringify(altered));
-    const r = runCli([EXPORT, '--federation-key', `${doc.hubId}=${newest}`, '--federation-key-history', path]);
-    expect(r.exitCode).toBe(EXIT_CANNOT_VERIFY);
-    expect(r.stderr + r.stdout).toMatch(/--federation-key-history\.statements\[1\].*does not hold/);
+    const oldest = (JSON.parse(doc.statements[0]!.payload) as { subject: { publicKey: string } }).subject.publicKey;
+    // Spoil the subject's signature on each statement named.
+    const write = (name: string, statements: number[]) => {
+      const altered = structuredClone(doc) as typeof doc & { statements: Array<{ subjectSignature: string }> };
+      for (const i of statements) {
+        const sig = altered.statements[i]!.subjectSignature;
+        altered.statements[i]!.subjectSignature = (sig[0] === '0' ? '1' : '0') + sig.slice(1);
+      }
+      const path = join(dir, name);
+      writeFileSync(path, JSON.stringify(altered));
+      return path;
+    };
+    // The succession K2 -> K3 still verifies, so the pin on K3 is admitted.
+    const one = runCli([EXPORT, '--federation-key', `${doc.hubId}=${newest}`, '--federation-key-history', write('one.json', [1])]);
+    expect(one.exitCode).toBe(EXIT_OK);
+    // K1 rests only on its genesis and the succession it hands over in.
+    const both = runCli([EXPORT, '--federation-key', `${doc.hubId}=${oldest}`, '--federation-key-history', write('both.json', [0, 1])]);
+    expect(both.exitCode).toBe(EXIT_CANNOT_VERIFY);
+    expect(both.stderr + both.stdout).toMatch(/--federation-key-history: no key pinned for hub .* is a key the history given for it admits.*2 statement\(s\) do not verify and take no part/);
     const stranger = 'MCowBQYDK2VwAyEA' + 'B'.repeat(43) + '=';
     const off = runCli([EXPORT, '--federation-key', `${doc.hubId}=${stranger}`, '--federation-key-history', HISTORY]);
     expect(off.exitCode).toBe(EXIT_CANNOT_VERIFY);
-    expect(off.stderr + off.stdout).toMatch(/no key pinned for hub .* appears in the key history/);
+    expect(off.stderr + off.stdout).toMatch(/no key pinned for hub .* is a key the history given for it admits/);
     rmSync(dir, { recursive: true, force: true });
   });
 

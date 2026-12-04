@@ -23,7 +23,8 @@ import type { Dump } from '../src/types.js';
 import { buildVaultEntry, generateKey, signingKeyDump } from './fixtures.js';
 
 const HERE = import.meta.dirname;
-const DUMPS = join(HERE, '..', 'testdata', 'conformance', 'dump');
+// Server 3.0.0 output, frozen: the counts below are its issuances and signatures.
+const DUMPS = join(HERE, 'fixtures', 'server-3.0.0', 'dump');
 const PLATFORM = '00000000-0000-0000-0000-000000000000';
 
 function identity(): Dump {

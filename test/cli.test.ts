@@ -434,7 +434,8 @@ describe('runCli (dump-dir end-to-end)', () => {
 });
 
 describe('runCli key-policy flags (conformance corpus)', () => {
-  const CONFORMANCE = join(import.meta.dirname, '..', 'testdata', 'conformance');
+  // Server 3.0.0 output, frozen: the tests pin its Ed25519 vault key and rebuild exports from it.
+  const CONFORMANCE = join(import.meta.dirname, 'fixtures', 'server-3.0.0');
   const keySub = join(CONFORMANCE, 'export', 'key-substitution.json');
   const validExport = join(CONFORMANCE, 'export', 'valid.json');
   const oobKeys = join(CONFORMANCE, 'export', 'keys-oob.json');
@@ -725,7 +726,8 @@ describe('dumpReportWithFlags', () => {
 });
 
 describe('runCli on the HTML audit export (?format=html)', () => {
-  const CONFORMANCE = join(import.meta.dirname, '..', 'testdata', 'conformance');
+  // The pages embed Server 3.0.0 exports, so they are held against that frozen corpus.
+  const CONFORMANCE = join(import.meta.dirname, 'fixtures', 'server-3.0.0');
   const HTML = join(import.meta.dirname, 'fixtures', 'html-export');
   const oobKeys = join(CONFORMANCE, 'export', 'keys-oob.json');
   const PIN = 'sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e';

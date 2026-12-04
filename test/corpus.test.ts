@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadDump } from '../src/loader.js';
 import { verifyDump } from '../src/dump-verifier.js';
+import { verifyDumpStreaming } from '../src/verify-dir.js';
 import { EXIT_CANNOT_VERIFY, EXIT_OK, formatDumpReportText, runCli } from '../src/cli.js';
 import {
   ACCOUNTED_ENTRY_CODE,
+  algorithmByName,
+  runtimeCanCompute,
   spkiSha256,
   verifyAuditExport,
   type RecordAuditExportInput,
@@ -14,8 +17,20 @@ import {
 } from '@agledger/verify-core';
 import type { Failure, FailureCode, VerifyReport } from '../src/types.js';
 
+/**
+ * DUMP- and EXPORT-kind conformance corpus runners, by the rules in the
+ * corpus's own SPEC.md ("What a runner does"): a vector is skipped only when
+ * this host cannot compute an algorithm its `requiresAlgorithms` names; a pass
+ * reports no failure; a fail's first failure carries `failureCode` (at
+ * `brokenAt` when given); `expectVerdict`, when present, is the verdict, and
+ * absent, a pass given `trustAnchors` reads `trusted`; and
+ * `expectSignatureCoverage`, when present, equals the reported counts.
+ */
+
 const here = import.meta.dirname;
 const CONFORMANCE = join(here, '..', 'testdata', 'conformance');
+/** Server 3.0.0 output, frozen: tests written against its keys and shapes read it, never the live corpus. */
+const SERVER_3 = join(here, 'fixtures', 'server-3.0.0');
 
 interface VectorOptions {
   keysFile?: string;
@@ -60,6 +75,10 @@ interface VectorSpec {
   options?: VectorOptions;
   expectSignatureCoverage?: SignatureCoverageSpec;
   expectAccounted?: ExpectAccountedSpec | null;
+  /** The verdict to compare; absent, a pass given trustAnchors reads `trusted`. */
+  expectVerdict?: VerifyReport['verdict'];
+  /** Every signature algorithm the vector needs. */
+  requiresAlgorithms: string[];
   note: string;
 }
 
@@ -79,11 +98,23 @@ const exportManifest = JSON.parse(
 
 const exportVectors = exportManifest.vectors.filter((v) => v.kind === 'export');
 
+/** The algorithms a vector names that this host cannot compute: the one reason to skip it. */
+function uncomputable(vector: VectorSpec): string[] {
+  return vector.requiresAlgorithms.filter((name) => {
+    const algorithm = algorithmByName(name);
+    return algorithm === null || !runtimeCanCompute(algorithm);
+  });
+}
+
 function allFailures(report: VerifyReport): Failure[] {
   return [...report.vault.failures, ...report.orgAdminReads.failures];
 }
 
-/** Every code a dump report carries, the key-statement findings included. */
+/**
+ * Every code a dump report carries, the key-statement findings included, in
+ * the order the report gives them: the vault, then the read log, then the
+ * key statements. The first is the dump's first failure.
+ */
 function allCodes(report: VerifyReport): FailureCode[] {
   return [...allFailures(report).map((f) => f.code), ...report.keyTrust.findings.map((f) => f.code)];
 }
@@ -93,8 +124,8 @@ function allCodes(report: VerifyReport): FailureCode[] {
  * recently activated key some statement admits (a planted row has none). The
  * same rule verify-core's own dump runner uses.
  */
-function currentPin(dir: string): string {
-  const d = loadDump(join(CONFORMANCE, dir));
+function currentPin(dir: string, root = CONFORMANCE): string {
+  const d = loadDump(join(root, dir));
   const admitted = new Set(d.keyStatements.filter((st) => st.kind !== 'closure').map((st) => st.subject_key_id));
   const key = d.signingKeys
     .filter((k) => admitted.has(k.key_id))
@@ -126,6 +157,16 @@ describe('every manifest option is mapped', () => {
     const used = new Set([...dumpVectors, ...exportVectors].flatMap((v) => Object.keys(v.options ?? {})));
     expect([...used].filter((k) => !MAPPED_OPTIONS.has(k))).toEqual([]);
   });
+
+  it('every vector names the algorithms it needs', () => {
+    for (const v of [...dumpVectors, ...exportVectors]) expect(Array.isArray(v.requiresAlgorithms) && v.requiresAlgorithms.length > 0, v.file).toBe(true);
+  });
+
+  it('a dump vector asks for nothing the dump runner does not compare', () => {
+    // A dump report has no export-style coverage counts; a dump vector that
+    // named some would pass here without them ever being compared.
+    expect(dumpVectors.filter((v) => v.expectSignatureCoverage !== undefined).map((v) => v.file)).toEqual([]);
+  });
 });
 
 describe('DUMP conformance corpus (manifest-dump.json)', () => {
@@ -146,23 +187,26 @@ describe('DUMP conformance corpus (manifest-dump.json)', () => {
     expect(dumpVectors.some((v) => v.expect === 'pass')).toBe(true);
   });
 
-  // A vector without trustAnchors is verified with no walk, so the most a
-  // pass can be is `unanchored`: nothing failed, and nothing was anchored.
+  // Through the CLI's own entry point, which streams the vault and reads the
+  // batch-head and history-seal files beside it.
   for (const vector of dumpVectors) {
     const anchors = vector.options?.trustAnchors;
     const pinned = anchors ? ` pinned on ${anchors.map((a) => a.slice(7, 23)).join(',')}` : '';
-    it(`${vector.file}${pinned} -> ${vector.expect}${vector.failureCode ? ` (${vector.failureCode})` : ''}`, () => {
+    it.skipIf(uncomputable(vector).length > 0)(`${vector.file}${pinned} -> ${vector.expect}${vector.failureCode ? ` (${vector.failureCode})` : ''}`, () => {
       const dumpDir = join(CONFORMANCE, vector.file);
       const distrusted = vector.options?.distrustedKeys;
-      const report = verifyDump(loadDump(dumpDir), {
+      const report = verifyDumpStreaming(dumpDir, undefined, {
         ...(anchors ? { trustAnchors: anchors } : {}),
         ...(distrusted ? { distrustedKeys: distrusted } : {}),
       });
       const codes = allCodes(report);
 
+      if (vector.expectVerdict !== undefined) expect(report.verdict).toBe(vector.expectVerdict);
+
       if (vector.expect === 'pass') {
         expect(codes, 'expected pass').toEqual([]);
-        expect(report.verdict).toBe(anchors ? 'trusted' : 'unanchored');
+        // Without trustAnchors no walk runs, so the most a pass can be is `unanchored`.
+        if (vector.expectVerdict === undefined) expect(report.verdict).toBe(anchors ? 'trusted' : 'unanchored');
         if (vector.expectAccounted) {
           const want = vector.expectAccounted;
           expect(accountedOf(report)).toEqual({
@@ -175,9 +219,7 @@ describe('DUMP conformance corpus (manifest-dump.json)', () => {
       }
 
       expect(report.verdict, `expected fail but verified clean`).toBe('failed');
-      expect(codes, `expected ${vector.failureCode} in [${codes.join(', ')}]`).toContain(
-        vector.failureCode,
-      );
+      expect(codes[0], `expected ${vector.failureCode} first in [${codes.join(', ')}]`).toBe(vector.failureCode);
     });
   }
 
@@ -202,11 +244,18 @@ describe('DUMP conformance corpus (manifest-dump.json)', () => {
 
 describe('DUMP corpus pinned on the Server\'s current key', () => {
   // Every pass vector whose registry columns are the Server's own, as
-  // verify-core's dump runner holds them.
-  it.each(['dump/valid', 'dump/valid-es256', 'dump/valid-identity', 'dump/valid-unsigned-history-then-signed'])(
-    '%s verifies with every key anchored',
-    (dir) => {
-      const report = verifyDump(loadDump(join(CONFORMANCE, dir)), { trustAnchors: [currentPin(dir)] });
+  // verify-core's dump runner holds them. The Server no longer writes an
+  // ES256 dump, so that one is read from the frozen 3.0.0 corpus.
+  it.each([
+    [CONFORMANCE, 'dump/valid'],
+    [CONFORMANCE, 'dump/valid-identity'],
+    [CONFORMANCE, 'dump/valid-unsigned-history-then-signed'],
+    [SERVER_3, 'dump/valid-es256'],
+  ])(
+    '%s: %s verifies with every key anchored',
+    (root, dir) => {
+      const pin = currentPin(dir, root);
+      const report = verifyDump(loadDump(join(root, dir)), { trustAnchors: [pin] });
       expect(allCodes(report)).toEqual([]);
       expect(report.verdict).toBe('trusted');
       expect(report.keyTrust.order).toBe('written');
@@ -349,6 +398,7 @@ function loadKeys(options: VectorOptions | undefined): VerifyExportOptions {
       readFileSync(join(CONFORMANCE, options.agentKeysFile), 'utf-8'),
     ) as VerifyExportOptions['agentKeys'];
   }
+  if (options?.trustAnchors) out.trustAnchors = options.trustAnchors;
   return out;
 }
 
@@ -377,22 +427,25 @@ describe('EXPORT conformance corpus (manifest-export.json)', () => {
 
   exportVectors.forEach((vector, idx) => {
     const label = `[${idx}] ${vector.file} -> ${vector.expect}${vector.failureCode ? ` (${vector.failureCode})` : ''}`;
-    it(label, () => {
+    it.skipIf(uncomputable(vector).length > 0)(label, () => {
       const exportDoc = JSON.parse(
         readFileSync(join(CONFORMANCE, vector.file), 'utf-8'),
       ) as RecordAuditExportInput;
       const result = verifyAuditExport(exportDoc, loadKeys(vector.options));
+
+      if (vector.expectVerdict !== undefined) expect(result.verdict).toBe(vector.expectVerdict);
+      else if (vector.expect === 'pass' && vector.options?.trustAnchors) expect(result.verdict).toBe('trusted');
+      if (vector.expectSignatureCoverage) {
+        expect(result.signatureCoverage.signed).toBe(vector.expectSignatureCoverage.signed);
+        expect(result.signatureCoverage.unsigned).toBe(vector.expectSignatureCoverage.unsigned);
+        expect(result.signatureCoverage.skipped).toBe(vector.expectSignatureCoverage.skipped);
+      }
 
       if (vector.expect === 'pass') {
         expect(
           result.valid,
           `expected pass but broke at ${JSON.stringify(result.brokenAt)}`,
         ).toBe(true);
-        if (vector.expectSignatureCoverage) {
-          expect(result.signatureCoverage.signed).toBe(vector.expectSignatureCoverage.signed);
-          expect(result.signatureCoverage.unsigned).toBe(vector.expectSignatureCoverage.unsigned);
-          expect(result.signatureCoverage.skipped).toBe(vector.expectSignatureCoverage.skipped);
-        }
         return;
       }
 
