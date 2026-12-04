@@ -1,12 +1,18 @@
 {
- "es384": "sha256:8195c937433cdb6199bd7b779671bf28860918a2faf7d7195d12bc8e9f7caa53",
- "ed25519": "sha256:cb43721b7af57d8cc4b939f16b336b4f6be96cf9472ed41ede95ad28d8ce158b",
- "attacker": "2d51f7375dd7758f",
+ "es384": "sha256:9cf261540bf57329997c8cf6120c542d707927a2024d0a7f9e16bbb1853babca",
+ "ed25519": "sha256:22c8561fa56d6424777dd43336d91c82bfda299ceed1f63d8243ec1811c25504",
+ "attacker": "52cd86752f36b45d",
  "rows": {
   "rewritten-under-the-attacker-key.json": "rewritten under the attacker key",
   "rewritten-with-a-forged-succession.json": "rewritten, with a forged succession",
   "an-attacker-entry-appended-with-a-forged-succession.json": "an attacker entry appended, with a forged succession",
   "one-entry-rewritten-with-a-forged-succession.json": "one entry rewritten, with a forged succession",
-  "an-invented-record-with-a-forged-succession.json": "an invented record, with a forged succession"
+  "an-invented-record-with-a-forged-succession.json": "an invented record, with a forged succession",
+  "the-attacker-key-named-endorser-of-the-pinned-key-with-a-wrong-pinned-half.json": "the attacker key named endorser of the pinned key, with a wrong pinned half",
+  "the-attacker-key-admitted-by-the-pinned-key-with-a-wrong-pinned-half.json": "the attacker key admitted by the pinned key, with a wrong pinned half",
+  "the-attacker-key-named-endorser-of-the-pinned-key-with-a-zero-pinned-half.json": "the attacker key named endorser of the pinned key, with a zero pinned half",
+  "the-attacker-key-admitted-by-the-pinned-key-with-a-zero-pinned-half.json": "the attacker key admitted by the pinned key, with a zero pinned half",
+  "the-attacker-key-named-endorser-of-the-pinned-key-with-a-random-96-byte-pinned-half.json": "the attacker key named endorser of the pinned key, with a random 96-byte pinned half",
+  "the-attacker-key-admitted-by-the-pinned-key-with-a-random-96-byte-pinned-half.json": "the attacker key admitted by the pinned key, with a random 96-byte pinned half"
  }
 }

@@ -301,7 +301,9 @@ run took as verified:
   computes, a key is trusted only through signatures this host computed: the
   second run assumes only the refused signatures over data (entries, batch
   heads, checkpoints, receipts, agent signatures, peer messages, history
-  seals), never a key statement. The text says that nothing was found wrong,
+  seals), never a key statement's refused half: a succession with one half
+  this host refused carries only the edge whose own half this host computed,
+  out of a key already trusted. The text says that nothing was found wrong,
   that only signatures over data were left unchecked, that this is not
   evidence of tampering and not a pass, and to re-run on a host whose runtime
   computes the algorithm. Entries re-signed under another key, with a forged
@@ -320,11 +322,15 @@ run took as verified:
   the verification on a host whose runtime computes the algorithm.
 
 A Server that moved from Ed25519 to ES384 keeps its Ed25519 history. On a
-FIPS-locked host that history reads `[COULD NOT VERIFY]` with no pin, with the
-Ed25519 pin alone and with both pins; under the ES384 pin alone it reads
-`[FAIL]`, exit `1`, because the Ed25519 key is reached only through the
-Ed25519 half of the succession, which this host cannot check. On a host that
-computes Ed25519 the same input reads `[PASS]` under each pin. The dump and the
+FIPS-locked host that history reads `[COULD NOT VERIFY]`, exit `4`, under
+each pin and with none. Under the ES384 pin the ES384 key reaches the Ed25519
+key through its own half of their succession, which this host computed, so
+only the Ed25519 entry signatures are assumed (`"data"`). An earlier Ed25519
+key, reached from the later one only through a half this host refused, is not
+established on this host: where it signs entries the run reads `[FAIL]`, and
+the report names it; pinning it beside the ES384 key, once confirmed with the
+operator, establishes it. On a host that computes Ed25519 the same input
+reads `[PASS]` under each pin. The dump and the
 export are portable and the verification is offline: copy them to a host
 without the restriction and run again there.
 

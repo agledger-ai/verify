@@ -25,6 +25,8 @@ export interface KeyMaterial {
   alg?: 'ES384';
   /** Sign with 64 random bytes instead of the key: a forged half. */
   opaque?: boolean;
+  /** Sign with exactly these bytes: a forged half. */
+  signature?: Uint8Array;
 }
 
 /** An ECDSA P-384 key, the algorithm a Server on a FIPS host signs with. */
@@ -139,6 +141,7 @@ function buildPayload(input: CoseSign1Input): Record<string, unknown> {
 
 /** A signature over `input` under `key`, in the form its algorithm takes on COSE. */
 function signBytes(key: KeyMaterial, input: Uint8Array): Uint8Array {
+  if (key.signature !== undefined) return key.signature;
   if (key.opaque === true) return Uint8Array.from(randomBytes(64));
   const keyObj = createPrivateKey({
     key: Buffer.from(key.privateKeyDerB64, 'base64'),
@@ -579,7 +582,7 @@ export function buildKeyStatement(
  * every row; and the dump rewritten under an attacker's ES384 key, with a key
  * row for it and a forged succession whose Ed25519 half is random bytes.
  */
-export function es384Dump(forged: boolean) {
+export function es384Dump(forged: boolean | Uint8Array | 'wrong') {
   const k1 = generateKey();
   const k2 = generateEs384Key();
   const attacker = generateEs384Key();
@@ -594,10 +597,39 @@ export function es384Dump(forged: boolean) {
     buildKeyStatement('succession', k2, { endorser: k1, signers: [k1, k2], activatedAt: '2026-01-15T00:00:00.000000Z', createdAt: '2026-01-15T00:00:00.000000Z' }),
     buildKeyStatement('closure', k1, { endorser: k2, signers: [k2], activatedAt: '2026-01-01T00:00:00.000000Z', retiredAt: '2026-01-15T00:00:00.000000Z', createdAt: '2026-01-15T00:00:01.000000Z' }),
   ];
-  if (forged) {
+  if (forged === true) {
     const forger = { ...k1, opaque: true };
     dump.keyStatements.push(buildKeyStatement('succession', attacker, { endorser: forger, signers: [forger, attacker], activatedAt: '2026-01-15T00:00:00.000000Z', createdAt: '2026-01-15T00:00:02.000000Z' }));
+  } else if (forged !== false) {
+    // The attacker key admitted by the pinned key, the pinned half garbage:
+    // another key's valid signature under the pinned kid, or the bytes given.
+    const pinned = forged === 'wrong' ? { ...attacker, keyId: k2.keyId } : { ...k2, signature: forged };
+    dump.keyStatements.push(buildKeyStatement('succession', attacker, { endorser: pinned, signers: [pinned, attacker], activatedAt: '2026-01-15T00:00:00.000000Z', createdAt: '2026-01-15T00:00:02.000000Z' }));
   }
   return { dump, k1, k2 };
+}
+
+/**
+ * The history a Server that moved off Ed25519 keeps: every row signed under
+ * the last Ed25519 key, which an ES384 key succeeded. With `keys: 2`, a first
+ * Ed25519 key admitted that one.
+ */
+export function ed25519HistoryDump(keys: 1 | 2 = 1) {
+  const ed1 = generateKey();
+  const ed2 = keys === 2 ? generateKey() : ed1;
+  const es384 = generateEs384Key();
+  const { dump } = buildHappyDump(ed2);
+  const T = (d: string) => `2026-01-${d}T00:00:00.000000Z`;
+  dump.signingKeys = [
+    signingKeyDump(ed1, { activatedAt: '2026-01-01T00:00:00.000Z' }),
+    ...(keys === 2 ? [signingKeyDump(ed2, { activatedAt: '2026-01-10T00:00:00.000Z' })] : []),
+    signingKeyDump(es384, { activatedAt: '2026-03-01T00:00:00.000Z' }),
+  ];
+  dump.keyStatements = [
+    buildKeyStatement('genesis', ed1, { signers: [ed1], activatedAt: T('01'), createdAt: T('01') }),
+    ...(keys === 2 ? [buildKeyStatement('succession', ed2, { endorser: ed1, signers: [ed1, ed2], activatedAt: T('10'), createdAt: T('10') })] : []),
+    buildKeyStatement('succession', es384, { endorser: ed2, signers: [ed2, es384], activatedAt: '2026-03-01T00:00:00.000000Z', createdAt: '2026-03-01T00:00:00.000000Z' }),
+  ];
+  return { dump, ed1, ed2, es384 };
 }
 

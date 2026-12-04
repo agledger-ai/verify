@@ -49,7 +49,7 @@ vi.mock('@agledger/verify-core', async () => {
 const { createHash, generateKeyPairSync } = await import('node:crypto');
 const { runCli, formatDumpReportText, EXIT_UNVERIFIABLE, EXIT_VERIFICATION_FAILED } = await import('../src/cli.js');
 const { verifyDump } = await import('../src/dump-verifier.js');
-const { buildHappyDump, buildKeyStatement, es384Dump, generateKey, pinOf, signingKeyDump } = await import('./fixtures.js');
+const { buildHappyDump, buildKeyStatement, ed25519HistoryDump, es384Dump, generateKey, pinOf, signingKeyDump } = await import('./fixtures.js');
 type VerifyReport = import('../src/types.js').VerifyReport;
 
 // A Server that moved from Ed25519 to ES384: its Ed25519 history (with the
@@ -70,13 +70,13 @@ describe('an export from a Server that moved from Ed25519 to ES384', () => {
     const file = join(DIR, name);
     // The ES384 entries verify on this host: with a pin that reaches the
     // ES384 key they pass as they would anywhere.
-    // Under the ES384 pin alone, one this host computes, the Ed25519 history
-    // is reached only through the Ed25519 half of the succession, which that
-    // rerun does not assume: it reads failed.
+    // Under the ES384 pin alone, one this host computes, the ES384 key reaches
+    // the Ed25519 key through its own half of the succession, which this host
+    // computed: only the Ed25519 entry signatures are assumed.
     const es384Entries = name === 'es384-entries.json';
     for (const [label, anchors, verdict, code] of [
       ['no pin', [], es384Entries ? 'unanchored' : 'unverifiable', es384Entries ? 0 : EXIT_UNVERIFIABLE],
-      ['the ES384 pin', [pins.es384], es384Entries ? 'trusted' : 'failed', es384Entries ? 0 : EXIT_VERIFICATION_FAILED],
+      ['the ES384 pin', [pins.es384], es384Entries ? 'trusted' : 'unverifiable', es384Entries ? 0 : EXIT_UNVERIFIABLE],
       ['the Ed25519 pin alone', [pins.ed25519], 'unverifiable', EXIT_UNVERIFIABLE],
       ['both pins', [pins.ed25519, pins.es384], es384Entries ? 'trusted' : 'unverifiable', es384Entries ? 0 : EXIT_UNVERIFIABLE],
     ] as const) {
@@ -84,6 +84,17 @@ describe('an export from a Server that moved from Ed25519 to ES384', () => {
         const json = runCli([file, ...pinArgs([...anchors]), '-f', 'json']);
         expect(json.exitCode).toBe(code);
         expect((JSON.parse(json.stdout) as { verdict: string }).verdict).toBe(verdict);
+      });
+    }
+
+    if (!es384Entries) {
+      it(`${name}, the ES384 pin alone: COULD NOT VERIFY with only data signatures assumed, and the data-only sentence`, () => {
+        const text = runCli([file, ...pinArgs([pins.es384])]);
+        expect(text.exitCode).toBe(EXIT_UNVERIFIABLE);
+        expect(text.stdout).toMatch(/^\[COULD NOT VERIFY\]/);
+        expect(flat(text.stdout)).toContain('Every key a signature here was checked under was trusted through signatures this host computed; only signatures over data were left unchecked.');
+        const json = JSON.parse(runCli([file, ...pinArgs([pins.es384]), '-f', 'json']).stdout) as { uncomputable: { assumed: string } };
+        expect(json.uncomputable.assumed).toBe('data');
       });
     }
 
@@ -209,7 +220,53 @@ describe('forgeries under a trust anchor this host computes', () => {
   }
 });
 
+describe('a history with two Ed25519 keys before ES384 (Ed1 to Ed2 to ES384), under the ES384 pin', () => {
+  const TWO = join(import.meta.dirname, 'fixtures', 'es384-two-ed25519-keys');
+  const two = JSON.parse(readFileSync(join(TWO, 'pins.json'), 'utf8')) as { es384: string; ed1: string; ed2: string };
+
+  it('is FAIL, exit 1: Ed1 signs an entry and is reached from Ed2 only through the half this host refused, and the report names it', () => {
+    const r = runCli([join(TWO, 'export.json'), ...pinArgs([two.es384])]);
+    expect(r.exitCode).toBe(EXIT_VERIFICATION_FAILED);
+    expect(r.stdout).toMatch(new RegExp(`broken at pos 0: \\[KEY_STATEMENT_INVALID\\] ${two.ed2} is reached through a trusted key's signature, and its admission is a succession signed by ${two.ed1}`));
+    expect(r.stdout).toMatch(new RegExp(`undecided {3}: .*${two.ed1}`));
+  });
+
+  it('with Ed1 pinned beside the ES384 key, is COULD NOT VERIFY, exit 4, with only data signatures assumed', () => {
+    const exp = JSON.parse(readFileSync(join(TWO, 'export.json'), 'utf8')) as { exportMetadata: { signingPublicKeys: Record<string, string> } };
+    const ed1Pin = `sha256:${createHash('sha256').update(Buffer.from(exp.exportMetadata.signingPublicKeys[two.ed1]!, 'base64')).digest('hex')}`;
+    const r = runCli([join(TWO, 'export.json'), ...pinArgs([two.es384, ed1Pin]), '-f', 'json']);
+    expect(r.exitCode).toBe(EXIT_UNVERIFIABLE);
+    expect((JSON.parse(r.stdout) as { uncomputable: { assumed: string } }).uncomputable.assumed).toBe('data');
+  });
+});
+
 describe('a dump from a Server that moved to ES384, on a host that refuses Ed25519', () => {
+  it('its Ed25519 history is COULD NOT VERIFY under the ES384 pin alone, with only data signatures assumed', () => {
+    const h = ed25519HistoryDump();
+    const report = verifyDump(h.dump, { trustAnchors: [pinOf(h.es384)] });
+    expect(report.verdict).toBe('unverifiable');
+    expect(report.uncomputable).toMatchObject({ assumed: 'data', consequences: [] });
+    expect(flat(formatDumpReportText(report))).toContain('only signatures over data were left unchecked');
+  });
+
+  it('a two-Ed25519-key history whose first key signs no row is COULD NOT VERIFY under the ES384 pin, the admission finding following from the refused checks', () => {
+    const h = ed25519HistoryDump(2);
+    const report = verifyDump(h.dump, { trustAnchors: [pinOf(h.es384)] });
+    expect(report.verdict).toBe('unverifiable');
+    expect(report.uncomputable).toMatchObject({ assumed: 'data', consequences: ['KEY_STATEMENT_INVALID'] });
+  });
+
+  for (const [label, half] of [['a wrong', 'wrong'], ['a zero', new Uint8Array(96)], ['a random 96-byte', new Uint8Array(96).fill(9)]] as const) {
+    it(`the attacker key admitted by the pinned key, with ${label} pinned half, is failed under the ES384 pin and both pins`, () => {
+      const { dump, k1, k2 } = es384Dump(half);
+      for (const anchors of [[pinOf(k2)], [pinOf(k1), pinOf(k2)]]) {
+        const report = verifyDump(dump, { trustAnchors: anchors });
+        expect(report.verdict).toBe('failed');
+        expect(report.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+      }
+    });
+  }
+
   it('the genuine dump passes under the ES384 pin and both pins', () => {
     const { dump, k1, k2 } = es384Dump(false);
     expect(verifyDump(dump, { trustAnchors: [pinOf(k2)] }).verdict).toBe('trusted');
