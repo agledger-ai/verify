@@ -88,6 +88,7 @@ import {
   unverifiableVerdict,
   verifyAsIfHostComputed,
   hasComputableAnchor,
+  pinReachesNoKey,
   anchorAlgorithms,
   verdictOf,
   verifyChain,
@@ -1417,6 +1418,7 @@ export function assembleReport(
   passesUnpinned?: () => boolean,
   passesPinnedOn?: (trustAnchors: string[]) => boolean,
   passesIfComputed?: (statements: boolean) => VerifyReport,
+  passesUnpinnedIfComputed?: () => boolean,
 ): VerifyReport {
   // Under a walk every key a vault signature verifies against is anchored, so
   // the signed entries are the anchored signatures; with none, the pin proves
@@ -1451,6 +1453,7 @@ export function assembleReport(
   // at its first leaf this host could not check, so the break behind it is
   // reached only there.
   let rerun: VerifyReport | null = null;
+  let pinUnmet = false;
   const verdict: Verdict = isVerifyingAsIfHostComputed()
     ? (failed ? 'failed' : 'unanchored')
     : unverifiableVerdict(
@@ -1459,7 +1462,15 @@ export function assembleReport(
         uncomputable: { count: uncomputableCount, algorithms },
         passesIfComputed: () => {
           rerun = passesIfComputed?.(!computableAnchor()) ?? null;
-          return rerun?.ok ?? false;
+          if (rerun === null || rerun.ok) return rerun?.ok ?? false;
+          // A pin that names no key here anchors nothing on any host. A dump
+          // this host passes without it is `unanchored` by verdictOf below;
+          // one that would pass without it only with the refused checks
+          // verified is `unverifiable`, as it reads with no pin.
+          pinUnmet = !computableAnchor() && pinReachesNoKey(rerun.keyTrust)
+            && passesUnpinned !== undefined && !passesUnpinned()
+            && (passesUnpinnedIfComputed?.() ?? false);
+          return pinUnmet;
         },
       },
       () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
@@ -1493,7 +1504,7 @@ export function assembleReport(
       ...(verdict === 'unverifiable'
         ? computableAnchor()
           ? { assumed: 'data' as const }
-          : { assumed: 'data-and-key-statements' as const, anchorAlgorithms: anchorAlgorithms(keys.anchors ?? [], anchorKeys) }
+          : { assumed: 'data-and-key-statements' as const, anchorAlgorithms: anchorAlgorithms(keys.anchors ?? [], anchorKeys), ...(pinUnmet ? { pinUnmet: true as const } : {}) }
         : {}),
     },
     keyTrust,
@@ -1529,6 +1540,7 @@ export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyR
     () => verifyDump(dump, withoutPin(options)).ok,
     (trustAnchors) => verifyDump(dump, { ...options, trustAnchors }).ok,
     (statements) => verifyAsIfHostComputed(() => verifyDump(dump, options), { statements }),
+    () => verifyAsIfHostComputed(() => verifyDump(dump, withoutPin(options)).ok),
   );
 }
 

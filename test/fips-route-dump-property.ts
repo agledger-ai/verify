@@ -19,7 +19,25 @@ export function fipsRouteDumpProperty(verify: typeof VerifyDump): void {
       expect(r.verdict).toBe('unverifiable');
       expect(r.uncomputable.assumed).toBe('data');
     });
+    it('under a pin that names no key here, the genuine dump reads as it does with no pin', () => {
+      const other = `sha256:${'1b'.repeat(32)}`;
+      expect(verify(cloneDump(genuine), {}).verdict).toBe('unverifiable');
+      const r = verify(cloneDump(genuine), { trustAnchors: [other] });
+      expect(r.verdict).toBe('unverifiable');
+      expect(r.uncomputable).toMatchObject({ assumed: 'data-and-key-statements', anchorAlgorithms: [], pinUnmet: true });
+      const beside = verify(cloneDump(genuine), { trustAnchors: [other, pins.es] });
+      expect(beside.verdict).toBe('unverifiable');
+      expect(beside.uncomputable.assumed).toBe('data');
+    });
     for (const [name, dump] of Object.entries(rows)) {
+      it(`${name}, under a pin that names no key here, is never trusted or unanchored and fails where it fails with no pin`, () => {
+        const other = `sha256:${'1b'.repeat(32)}`;
+        const unpinned = verify(cloneDump(dump), {});
+        const r = verify(cloneDump(dump), { trustAnchors: [other] });
+        expect(['trusted', 'unanchored']).not.toContain(r.verdict);
+        expect(r.verdict).toBe(unpinned.verdict === 'unanchored' ? 'unanchored' : unpinned.verdict);
+        if (r.verdict === 'failed') expect(r.brokenAt?.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+      });
       for (const [label, anchors] of settings) {
         it(`${name}, ${label}`, () => {
           const r = verify(cloneDump(dump), anchors.length > 0 ? { trustAnchors: anchors } : {});

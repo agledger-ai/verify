@@ -321,7 +321,10 @@ run took as verified:
   marks the other findings as resting on key statements this host could not
   check, and names the two ways out: pin the Server's current key of an
   algorithm this host computes (confirm it with the Server's operator), or run
-  the verification on a host whose runtime computes the algorithm.
+  the verification on a host whose runtime computes the algorithm. A pin that
+  names no key in the input anchors nothing on any host and reads the same
+  way here (`uncomputable.pinUnmet: true`), where a host that computes
+  everything reports it as not anchored, exit `3`.
 
 A Server that moved from Ed25519 to ES384 keeps its Ed25519 history. On a
 FIPS-locked host that history reads `[COULD NOT VERIFY]`, exit `4`, under
