@@ -55,6 +55,7 @@ export {
   EXIT_CANNOT_VERIFY,
 } from './cli.js';
 export type { CliResult, ParsedArgs, CannotVerifyReport, TextReportOptions } from './cli.js';
+export { formatWalkReportText } from './bulk.js';
 
 // Re-export the shared core so a caller that wants the per-record export path
 // or the low-level primitives need not add a second dependency.
@@ -62,6 +63,9 @@ export {
   verifyAuditExport,
   auditVaultExportKind,
   NOT_A_RECORD_EXPORT,
+  verifyBulkExport,
+  verifySchemaChainExport,
+  schemaCheckpointKey,
   verifyChain,
   buildKeyRegistry,
   buildAgentKeyRegistry,
@@ -109,4 +113,10 @@ export type {
   KeyTrustStatus,
   RecordAuditExportInput,
   VerifyExportResult,
+  VerifyBulkExportOptions,
+  VerifyBulkExportResult,
+  VerifySchemaChainExportOptions,
+  VerifySchemaChainExportResult,
+  ExportChainResult,
+  ExportWalkReport,
 } from '@agledger/verify-core';

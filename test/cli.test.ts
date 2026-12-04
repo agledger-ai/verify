@@ -43,6 +43,8 @@ function exportResult(overrides: Partial<VerifyExportResult> = {}): VerifyExport
       entry_count: 'skipped_no_input',
       checkpoint_evidence: 'skipped_no_input',
       receipts: 'skipped_no_input',
+      anchors: 'skipped_no_input',
+      attestation_bodies: 'skipped_no_input',
     },
     keyProvenance: { supplied: 10, embedded: 0 },
     unsignedProjectionFields: [],
@@ -53,6 +55,10 @@ function exportResult(overrides: Partial<VerifyExportResult> = {}): VerifyExport
     entryCount: { expectedEntries: null, statedEntries: null },
     checkpointEvidence: { position: null, state: 'absent' },
     receipts: { present: 0, verified: 0 },
+    checkpointCoverage: { applicability: 'skipped_no_input', checked: [] },
+    acknowledgedRewinds: { applicability: 'skipped_no_input', present: 0, verified: 0, items: [], linkChecked: false },
+    anchors: { applicability: 'skipped_no_input', chainKey: 'r', judgedThroughIat: null, verdicts: [], counts: { agree: 0, disagree: 0, accounted: 0, notComparable: 0 }, findings: [], embeddedCheckpoint: null },
+    attestations: { applicability: 'skipped_no_input', entries: [], otherRecords: [] },
     keyTrust: reportKeyTrust(new Map(), null, null),
     ...overrides,
   };
@@ -119,11 +125,15 @@ describe('parseArgs', () => {
     federationKeyHistories: [],
     allowAfterRetirement: false,
     expectedEntryCount: null,
+    anchorDocs: [],
+    asOf: null,
+    complianceRecords: [],
   };
 
   it('captures target and defaults to text report format', () => {
     expect(parseArgs(['/tmp/dump'])).toEqual({
       target: '/tmp/dump',
+      targets: ['/tmp/dump'],
       reportFormat: 'text',
       showHelp: false,
       showVersion: false,
@@ -134,6 +144,7 @@ describe('parseArgs', () => {
   it('accepts --report-format json', () => {
     expect(parseArgs(['/tmp/dump', '--report-format', 'json'])).toEqual({
       target: '/tmp/dump',
+      targets: ['/tmp/dump'],
       reportFormat: 'json',
       showHelp: false,
       showVersion: false,
@@ -144,6 +155,7 @@ describe('parseArgs', () => {
   it('accepts --report-format=json', () => {
     expect(parseArgs(['/tmp/dump', '--report-format=json'])).toEqual({
       target: '/tmp/dump',
+      targets: ['/tmp/dump'],
       reportFormat: 'json',
       showHelp: false,
       showVersion: false,
@@ -155,8 +167,8 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--bogus'])).toThrow(/Unknown flag/);
   });
 
-  it('rejects two positional targets', () => {
-    expect(() => parseArgs(['/a', '/b'])).toThrow(/Unexpected positional/);
+  it('collects every positional target: several name the page files of one export walk', () => {
+    expect(parseArgs(['/a', '--report-format', 'json', '/b'])).toMatchObject({ target: '/a', targets: ['/a', '/b'] });
   });
 
   it('rejects an unknown report format', () => {
@@ -169,6 +181,7 @@ describe('parseArgs', () => {
     ).toEqual({
       ...parsedDefaults,
       target: 'export.json',
+      targets: ['export.json'],
       reportFormat: 'text',
       showHelp: false,
       showVersion: false,
@@ -488,6 +501,9 @@ describe('runCli key-policy flags (conformance corpus)', () => {
     exp.entries = exp.entries.slice(0, -1);
     delete exp.exportMetadata.expectedEntries;
     delete exp.exportMetadata.totalEntries;
+    // The checkpoint block's coverage fields are as unsigned as the counts.
+    const { lastEntryPosition: _l, coveredThroughPosition: _c, coverage: _v, uncoveredFromPosition: _f, uncoveredEntries: _e, ...ev } = exp.exportMetadata.checkpointEvidence ?? {};
+    exp.exportMetadata.checkpointEvidence = ev;
     const dir2 = mkdtempSync(join(tmpdir(), 'agledger-verify-count-'));
     const file = join(dir2, 'cut.json');
     writeFileSync(file, JSON.stringify(exp));

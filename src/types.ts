@@ -30,6 +30,7 @@ import type {
   UncomputableAlgorithm,
 } from '@agledger/verify-core';
 import type { BatchHeadDump, BatchLeafDump } from './batches.js';
+import type { DumpAnchorsReport } from './dump-anchors.js';
 import type { HistorySealDump, HistorySealLeafDump } from './history-seals.js';
 
 /**
@@ -337,6 +338,11 @@ export interface VaultChainsReport {
   unsealedKeys: Array<{ keyId: string; detail: string }>;
   /** Rows in vault_history_seals.ndjson. */
   historySealCount: number;
+  /**
+   * The anchor documents given (`anchorDocuments`) against the chains, or
+   * null when none were given.
+   */
+  anchors: DumpAnchorsReport | null;
   /**
    * Cert public keys taken from the dump itself: the `publicKeyJwk` each
    * `EPHEMERAL_CERT_ISSUED` entry signs on the platform-ops chain, counted

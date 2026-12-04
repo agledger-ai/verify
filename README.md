@@ -55,13 +55,15 @@ verdict: it names the running version and exits `2` without checking anything.
 ## CLI
 
 ```bash
-agledger-verify <target> [--trust-anchor sha256:<hex>]...
+agledger-verify <target>... [--trust-anchor sha256:<hex>]...
                 [--distrusted-key sha256:<hex>[@<instant>]]...
                 [--agent-keys <file>]
                 [--federation-key <hubId>=<key>]...
                 [--federation-key-history <file>]...
                 [--allow-after-retirement]
                 [--expected-entry-count <n>]
+                [--anchor-doc <file|dir>]... [--as-of <instant>]
+                [--compliance-record <file>]...
                 [--report-format text|json]
                 [--keys <file>] [--require-key-id <id>]
                 [--require-supplied-keys]
@@ -76,11 +78,42 @@ agledger-verify <target> [--trust-anchor sha256:<hex>]...
   verifier (`verifyAuditExport` from `@agledger/verify-core`). The HTML export
   (`?format=html`) is read from the JSON export it embeds, so the saved page
   verifies as it is.
-- a page of `GET /v1/audit-vault/export` or
-  `GET /v1/audit-vault/schema-chain/export` holds part of each chain it
-  touches, so it is refused by name with exit `2` and no verdict. Verify a
-  record from its `/audit-export` document, or every chain from a dump
-  directory.
+- the **pages of a walk** of `GET /v1/audit-vault/export` (the bulk export) or
+  `GET /v1/audit-vault/schema-chain/export`: one or more page files, JSON or
+  NDJSON (`?format=ndjson`), or a directory holding them and no
+  `audit_vault.ndjson`. A walk is every page from the first to the one whose
+  `nextCursor` is null; save each page to its own file. The pages are put in
+  walk order by what they hold, whatever the files are named. Verified with
+  `verifyBulkExport` and `verifySchemaChainExport` from `@agledger/verify-core`.
+
+```bash
+# Every page of the bulk export, one file each.
+agledger-verify bulk-walk/ --trust-anchor sha256:<hex> --as-of 2026-12-04T17:26:00Z
+agledger-verify schema-page-1.json schema-page-2.json --trust-anchor sha256:<hex>
+```
+
+A walk is verified chain by chain. Each chain is verified as a per-record
+export of its entries would be, with the keys every page carries merged, and
+bytes that differ between pages under one id fail `EXPORT_PAGE_CONFLICT`. A
+chain the walk holds from position 1 to the end of the walk gets the full
+verdict. A chain it holds from a later position (a `from` filter, or a walk
+begun past its first page), every chain of a walk that stops before its end
+(a last page with a `nextCursor`, a held-back page, pages missing or from
+another query), and every chain of a query with a `to` bound is held in part:
+its entries and links are verified, and it reads VERIFIED, NOT ANCHORED at
+best, exit `3` under a `--trust-anchor`. The report lists each such chain and
+why. The verdict is the worst chain's. The schema chain is also held to the
+org id its entries sign, to the checkpoint key derived from that org, and, on
+a whole walk, to its first page's total and checkpoint.
+
+Bulk pages state no read time. `--as-of` gives the time the last page was
+read: a batched entry the walk carries with no inclusion proof, written within
+300 seconds before it, reads as waiting for its batch head. Without it every
+such entry fails `BATCH_UNATTESTED`, and the report says so and names the flag.
+A schema-chain walk dates its read from its pages' checkpoint blocks.
+`--expected-entry-count` applies to a schema-chain walk; `--anchor-doc` and
+`--compliance-record` apply to dumps and `/audit-export` files. A walk that
+holds no entries exits `2`: nothing was verified.
 
 `--report-format json` emits a single JSON object (not NDJSON), including for
 input errors, so a machine consumer always gets something parseable.
@@ -118,8 +151,8 @@ produced a result.
 | --- | --- |
 | `0` | Verified. No failures. The verdict says whether the keys were anchored: `trusted` with a `--trust-anchor`, `unanchored` without one. |
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
-| `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included), or the command ran on a Node.js older than 24.6.0, where it checks nothing and says so first (JSON `error.kind` is `runtime`). |
-| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. |
+| `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included), an export walk held no entries, or the command ran on a Node.js older than 24.6.0, where it checks nothing and says so first (JSON `error.kind` is `runtime`). |
+| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. An export walk that holds a chain only in part, or a chain whose entries all still wait for their batch head, ends here too; the report lists each such chain. |
 | `4` | Could NOT verify. The input was read, this host refused to compute some of its signatures under algorithms this verifier supports, and it would be valid if the checks this host refused had verified; no entry was refuted. Under a pin this host computes, a key is trusted only through signatures this host computed (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
@@ -465,6 +498,73 @@ flags apply to `/audit-export` files only; a dump directory carries its own
 signed key history (`vault_signing_keys.ndjson` and
 `vault_key_statements.ndjson`) and rejects them.
 
+### The anchor bucket
+
+A Server with anchoring on writes each checkpoint to its anchor bucket, once
+per position for the life of the install, at
+`vault-anchors/<instanceId>/<chainKey>/<chainPosition>.json`. The bucket sits
+outside the database, so it holds the chain to what the Server signed even
+after the database was restored or rewritten. `--anchor-doc` reads its
+documents, a file or a directory walked for `.json` files, and compares each
+with the chain its checkpoint signs:
+
+```bash
+aws s3 cp --recursive s3://<bucket>/vault-anchors/ ./anchors
+
+# A dump carries no read time: give the time it was taken.
+agledger-verify ./vault-dump-2026-12-04-093000 --anchor-doc ./anchors \
+  --as-of 2026-12-04T09:30:00Z --trust-anchor sha256:<hex>
+
+# An export carries its own (checkpointEvidence.anchorsJudgedThroughIat).
+agledger-verify export.json --anchor-doc ./anchors --trust-anchor sha256:<hex>
+```
+
+Only the signed checkpoint inside a document is evidence. A document is
+compared when that checkpoint verifies under the artifact's keys, anchored
+like its entries' keys when you pin, with its signed `iat` inside the key's
+window (300 seconds of skew at each edge). It then reads:
+
+- **agree**: its signed tip is the entry the artifact holds at that position.
+- **disagree**, exit `1`: `ANCHOR_CHAIN_CUT` when the position is above the
+  last entry, `ANCHOR_CHAIN_REWRITTEN` when the entry there differs,
+  `ANCHOR_FORK` when two documents sign different tips for one position.
+- **accounted**: a disagreement an acknowledgement of lost history covers: a
+  RESTORE_EPOCH entry on the platform-ops chain, written by
+  `POST /v1/admin/vault/rewind/acknowledge` and signed after the anchor, whose
+  signed `coveredFindings` name the chain with `lo < position <= hi`. A dump
+  reads these from its own platform-ops chain, verified with their links. An
+  export lists the ones naming its chain (`checkpointEvidence.acknowledgedRewinds`)
+  and each is verified from its own envelope; its link in the platform-ops
+  chain is established by a dump of that chain.
+- **not comparable**, with its reason, for everything else: a file that is no
+  anchor document, a SCITT tree-head anchor, a checkpoint of a chain the
+  artifact does not hold, or one that is unsigned, signed by an unknown,
+  unanchored or distrusted key, outside its key's window, or whose signature
+  fails. These change no verdict. An anchor signed after the read time is
+  listed and not judged, since it may cover entries written later. On a dump
+  with no `--as-of`, an anchor above a chain's last entry is listed this way
+  too, and the report names `--as-of`.
+
+A dump scoped to one org holds no platform-ops chain. The report says so: no
+acknowledgement accounts for anything there, and an anchor of a chain outside
+the dump reads `chain_not_held`. An anchor whose signature this host refuses
+to compute (an Ed25519 key on a FIPS-locked host) is evidence neither way and
+reads exit `4` when nothing else fails. The bucket key each document was
+stored under is read from its path, and the document must name it. A plain
+sync copies the current version of each key: fetch every object version to
+see a fork.
+
+`--compliance-record <file>` takes the response of
+`GET /v1/records/{id}/compliance-records/{complianceRecordId}` (or an array,
+or the list response) beside an `/audit-export`. Each is bound by its id to the
+`COMPLIANCE_ATTESTATION` entry that names it: its attestation must hash, as
+SHA-256 over RFC 8785, to the `contentHash` the entry signs
+(`CONTENT_HASH_MISMATCH`), and its record, type, attester and time must be the
+signed ones (`CONTENT_FIELD_DRIFT`). A record of this record that no entry
+names is `CONTENT_ROW_UNSIGNED`. The export's own `integrity.contentBinding`
+is printed beside each entry as the Server's unsigned answer, outside the
+verdict.
+
 ### Agent signatures
 
 An agent that authenticates with an ephemeral cert can sign each request body
@@ -652,8 +752,9 @@ caller need not add a second dependency.
   Server wrote (`exportMetadata.totalEntries`). An export carrying fewer than
   the first is `CHECKPOINT_ROW_MISSING` and fewer than the second is
   `CHAIN_POSITION_GAP`; the report's `entry count` line says which count the
-  chain was held to. Both counts are unsigned, so an export cut from the end
-  with them deleted still passes on its own. `--expected-entry-count <n>`
+  chain was held to. Both counts are unsigned, as are the coverage fields of
+  `checkpointEvidence`, so an export cut from the end with all of them
+  deleted still passes on its own. `--expected-entry-count <n>`
   (`expectedEntryCount` in the library) holds it to a count you took out of
   band, such as the record's entry count read from the Server or an earlier
   export, and a different number of entries fails `CHAIN_POSITION_GAP`.
@@ -661,7 +762,17 @@ caller need not add a second dependency.
   (`exportMetadata.checkpointEvidence`), signed: it is held to the
   chain the way a dump's checkpoints are, so a cut below it fails
   `CHECKPOINT_ROW_MISSING` whatever the counts say. Receipts on an export
-  taken with `?receipts=true` are verified too (`RECEIPT_INVALID`).
+  taken with `?receipts=true` are verified too (`RECEIPT_INVALID`). The
+  checkpoint is placed in its key's window by the `iat` it signs. The block's
+  coverage fields (`lastEntryPosition`, `coverage`, `coveredThroughPosition`,
+  `uncoveredFromPosition`, `uncoveredEntries`) are held to the entries
+  (`CHECKPOINT_COVERAGE_MISMATCH`, or `CHAIN_POSITION_GAP` for a last position
+  above the last entry carried).
+- **The anchor bucket**, with `--anchor-doc`: see "The anchor bucket".
+- **Compliance attestations**: a signed `contentHash` or `attestedAt` in
+  another form than the Server writes is `CONTENT_BINDING_MALFORMED`; with
+  `--compliance-record`, each body is held to its entry (see "The anchor
+  bucket").
 - **The issuer**: every entry is signed under the issuer (CWT `iss`) its
   Server ran under, and the issuer moves only through an
   `ISSUER_CHANGE_ANNOUNCED` and `ISSUER_CHANGED` pair on the platform-ops

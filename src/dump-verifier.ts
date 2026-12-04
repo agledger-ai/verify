@@ -110,6 +110,7 @@ import {
   type UncomputableAlgorithm,
   type Verdict,
   type VerificationKey,
+  type AnchorDocumentInput,
 } from '@agledger/verify-core';
 import type {
   Dump,
@@ -128,6 +129,7 @@ import type {
 import { DumpBatches, batchChainKey } from './batches.js';
 import { DumpHistorySeals, sealStanding, type HistorySealProofs } from './history-seals.js';
 import { IssuerContinuity } from './issuer-continuity.js';
+import { assertAnchorDocuments, DumpAnchors, readAsOf } from './dump-anchors.js';
 
 /** Options for the vault-chain walk. */
 export interface VaultChainOptions {
@@ -170,6 +172,21 @@ export interface VaultChainOptions {
    * had not restarted. Default `false`.
    */
   allowAfterRetirement?: boolean;
+  /**
+   * Anchor documents read from the anchor bucket, each as
+   * `{ source, document, objectKey? }` with `document` the parsed JSON. Each
+   * is compared with the chain its checkpoint signs (`vault.anchors`), and the
+   * platform-ops chain's RESTORE_EPOCH acknowledgements account for what they
+   * cover. An unaccounted cut, rewrite or fork fails ANCHOR_CHAIN_CUT,
+   * ANCHOR_CHAIN_REWRITTEN or ANCHOR_FORK.
+   */
+  anchorDocuments?: ReadonlyArray<AnchorDocumentInput>;
+  /**
+   * When the dump was read, as an RFC 3339 instant. Anchors signed after it
+   * are listed and not judged. With none, an anchor above a chain's last
+   * entry is listed as `no_read_time`.
+   */
+  asOf?: string;
 }
 
 /** Inputs to the key-statement walk (see {@link walkDumpKeys}). */
@@ -195,7 +212,7 @@ export interface KeyTrustOptions {
 /** Options for {@link verifyDump} and `verifyDumpStreaming`. */
 export interface VerifyDumpOptions extends VaultChainOptions, KeyTrustOptions {}
 
-const DUMP_OPTIONS = ['agentKeys', 'federationKeys', 'allowAfterRetirement', 'trustAnchors', 'distrustedKeys'] as const satisfies ReadonlyArray<keyof VerifyDumpOptions>;
+const DUMP_OPTIONS = ['agentKeys', 'federationKeys', 'allowAfterRetirement', 'anchorDocuments', 'asOf', 'trustAnchors', 'distrustedKeys'] as const satisfies ReadonlyArray<keyof VerifyDumpOptions>;
 
 /**
  * Throw `TypeError` on an option {@link verifyDump} does not read, so a
@@ -203,6 +220,9 @@ const DUMP_OPTIONS = ['agentKeys', 'federationKeys', 'allowAfterRetirement', 'tr
  */
 export function assertDumpOptions(fn: string, options: unknown): void {
   assertKnownOptions(fn, options, DUMP_OPTIONS);
+  const o = options as VaultChainOptions;
+  assertAnchorDocuments(o.anchorDocuments);
+  readAsOf(o.asOf);
 }
 
 /**
@@ -884,6 +904,7 @@ export function verifyVaultChains(
     if (!unsealedKeys.has(keyId)) unsealedKeys.set(keyId, detail);
   };
 
+  const anchors = options.anchorDocuments !== undefined ? new DumpAnchors(options.anchorDocuments, options.asOf) : null;
   const checkpointsByChain = new Map<string, VaultCheckpointDump[]>();
   for (const cp of checkpoints) {
     const key = checkpointChainKeyOf(cp);
@@ -932,6 +953,7 @@ export function verifyVaultChains(
     unsealedEntries,
     unsealedKeys: [...unsealedKeys].map(([keyId, detail]) => ({ keyId, detail })),
     historySealCount: seals.sealCount,
+    anchors: anchors?.report ?? null,
   });
 
   const closeChain = (chainKey: string): void => {
@@ -975,6 +997,7 @@ export function verifyVaultChains(
     const failuresBefore = failures.count;
     collectChainFailures(chainKey, result, failures);
     for (const a of result.accounted) accounted.push(a);
+    anchors?.observeChain(chainKey, chain, result, checkpointsByChain.get(chainKey) ?? []);
     const sealContext = { holder: seals, proofs: historySealProofs, unsealed };
     if (verifyChainCheckpoints(chain, checkpointsByChain.get(chainKey) ?? [], keys, failures, accountedCheckpoints, sealContext).held) {
       checkpointedChainCount++;
@@ -1049,6 +1072,7 @@ export function verifyVaultChains(
     verifyChainCheckpoints([], orphaned, keys, failures, accountedCheckpoints);
   }
   for (const finding of issuers.findings() ?? []) failures.push(finding);
+  anchors?.finish(keyRegistry, (f) => failures.push(f));
 
   return report(chainCount);
 }
