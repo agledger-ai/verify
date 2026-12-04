@@ -340,8 +340,9 @@ or a check under a key of a type this verifier cannot compute (an unrecognized
 key type, or ES512 or ES256K, which the input alone asserts) still fails, and
 makes the run `[FAIL]`, exit `1`. Checks that need no computation run before
 the host is asked whether it computes the algorithm, so they read the same on
-every host: a signature of the wrong length is `CHAIN_SIGNATURE_INVALID`, and
-an all-zero one is the unsigned sentinel. A failed run names as "broken at"
+every host: a signature of the wrong length is `CHAIN_SIGNATURE_INVALID`, an
+all-zero one is the unsigned sentinel, and a row written after its key retired
+reads as expired, whether or not this host could establish the key. A failed run names as "broken at"
 the first failure that is not a check this host could not compute, and sums
 those up on their own line.
 

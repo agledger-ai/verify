@@ -431,13 +431,42 @@ function signingKeyFor(
       message: `${at}: ${what} "${keyId}" is in the dumped key registry, but no signed key statement links it to a trust anchor, so a row written into the database alone could have put it there`,
     };
   }
+  return key;
+}
+
+/**
+ * Judge a signed row under `key`: a signature that failed on its own bytes
+ * (the all-zero sentinel, a wrong length, a header `alg` the key cannot
+ * produce, or a computed signature that did not verify) first, then the
+ * key's window, and only then that this host could not compute the
+ * signature, or could not establish the key (a key reached only through a
+ * statement it could not check). The checks that need no computation run
+ * whatever this host computes, so a row they refute names that failure.
+ * Null when the row holds.
+ */
+function judgeSignedRow(
+  key: VerificationKey,
+  outcome: ReturnType<typeof verifyCoseSign1>,
+  writtenAt: unknown,
+  what: string,
+  at: string,
+  codes: { invalid: FailureCode; notYetActive: FailureCode; expired: FailureCode },
+): { code: FailureCode; message: string } | null {
+  if (outcome !== 'ok' && outcome !== 'unsupported-key-algorithm') {
+    return { code: codes.invalid, message: `${at}: COSE_Sign1 signature does not verify (${outcome})` };
+  }
+  const window = keyWindowFailure(key, writtenAt, what, at, codes);
+  if (window !== null) return window;
   if (key.trust === 'undecided') {
     return {
       code: 'CHAIN_UNSUPPORTED_ALGORITHM',
-      message: `${at}: the signature could NOT BE CHECKED. Key ${keyId} is reached only through a key statement signed under an algorithm this host cannot compute; verify the dump on a host that can`,
+      message: `${at}: the signature could NOT BE CHECKED. Key ${key.keyId} is reached only through a key statement signed under an algorithm this host cannot compute; verify the dump on a host that can`,
     };
   }
-  return key;
+  if (outcome === 'unsupported-key-algorithm') {
+    return { code: 'CHAIN_UNSUPPORTED_ALGORITHM', message: `${at}: this ${what.toLowerCase()}'s signature could NOT BE CHECKED. Its signing key ${key.keyId} ${describeUnsupportedAlgorithm(key.spkiBase64)}` };
+  }
+  return null;
 }
 
 /**
@@ -717,34 +746,17 @@ function verifyChainCheckpoints(
         failures.push({ ...key, scopeId: chainKey, position: cp.chain_position, signingKeyId: cp.signing_key_id });
         continue;
       }
-      const coseSign1Bytes = envelopeBytes(cp.cose_sign1);
-      const outcome = verifyCoseSign1(coseSign1Bytes, key.spkiBase64);
       // Fail closed on ANY non-ok outcome. 'unsigned' (an all-zero signature
       // on a checkpoint that CLAIMS a signing key) is tampering, not benign:
       // the Server never writes a signing_key_id it did not sign with. An
       // unsupported key algorithm is an upgrade signal, never a pass.
-      if (outcome !== 'ok') {
-        failures.push({
-          code:
-            outcome === 'unsupported-key-algorithm'
-              ? 'CHAIN_UNSUPPORTED_ALGORITHM'
-              : 'CHECKPOINT_SIGNATURE_INVALID',
-          message:
-            outcome === 'unsupported-key-algorithm'
-              ? `${label} pos ${cp.chain_position}: this checkpoint's signature could NOT BE CHECKED. Its signing key ${cp.signing_key_id} ${describeUnsupportedAlgorithm(key.spkiBase64)}`
-              : `${label} pos ${cp.chain_position}: checkpoint COSE_Sign1 signature does not verify (${outcome})`,
-          scopeId: chainKey,
-          position: cp.chain_position,
-          signingKeyId: cp.signing_key_id,
-        });
-        continue;
-      }
-      const window = keyWindowFailure(key, cp.created_at, 'Checkpoint', `${label} pos ${cp.chain_position}`, {
+      const failure = judgeSignedRow(key, verifyCoseSign1(envelopeBytes(cp.cose_sign1), key.spkiBase64), cp.created_at, 'Checkpoint', `${label} pos ${cp.chain_position}`, {
+        invalid: 'CHECKPOINT_SIGNATURE_INVALID',
         notYetActive: 'CHECKPOINT_KEY_NOT_YET_ACTIVE',
         expired: 'CHECKPOINT_KEY_EXPIRED',
       });
-      if (window !== null) {
-        failures.push({ ...window, scopeId: chainKey, position: cp.chain_position, signingKeyId: cp.signing_key_id });
+      if (failure !== null) {
+        failures.push({ ...failure, scopeId: chainKey, position: cp.chain_position, signingKeyId: cp.signing_key_id });
         continue;
       }
       // A checkpoint a classical key signed is held to the history seal
@@ -1123,26 +1135,14 @@ function checkLeafSignature(
   if (under !== null) return { setAsideUnder: under };
   const key = signingKeyFor(registry, kid, 'TENANT_READ_KEY_UNANCHORED', at, 'leaf kid');
   if ('code' in key) return { ...key, scopeId: orgId, leafIndex: leaf.leaf_index, signingKeyId: kid };
-  const outcome = verifyCoseSign1(coseSign1Bytes, key.spkiBase64);
   // Fail closed on ANY non-ok outcome; an all-zero signature under a real kid
   // ('unsigned') is a wiped signature, as the Server grades it.
-  if (outcome === 'ok') {
-    const window = keyWindowFailure(key, leaf.read_at, 'Leaf', at, {
-      notYetActive: 'TENANT_READ_KEY_NOT_YET_ACTIVE',
-      expired: 'TENANT_READ_KEY_EXPIRED',
-    });
-    return window === null ? null : { ...window, scopeId: orgId, leafIndex: leaf.leaf_index, signingKeyId: kid };
-  }
-  return {
-    code: outcome === 'unsupported-key-algorithm' ? 'CHAIN_UNSUPPORTED_ALGORITHM' : 'TENANT_READ_SIGNATURE_INVALID',
-    message:
-      outcome === 'unsupported-key-algorithm'
-        ? `${at}: this leaf's signature could NOT BE CHECKED. Its signing key ${kid} ${describeUnsupportedAlgorithm(key.spkiBase64)}`
-        : `${at}: COSE_Sign1 signature does not verify (${outcome})`,
-    scopeId: orgId,
-    leafIndex: leaf.leaf_index,
-    signingKeyId: kid,
-  };
+  const failure = judgeSignedRow(key, verifyCoseSign1(coseSign1Bytes, key.spkiBase64), leaf.read_at, 'Leaf', at, {
+    invalid: 'TENANT_READ_SIGNATURE_INVALID',
+    notYetActive: 'TENANT_READ_KEY_NOT_YET_ACTIVE',
+    expired: 'TENANT_READ_KEY_EXPIRED',
+  });
+  return failure === null ? null : { ...failure, scopeId: orgId, leafIndex: leaf.leaf_index, signingKeyId: kid };
 }
 
 /**
@@ -1333,31 +1333,14 @@ function verifyOneOrgAdminReadsLog(
         failures.push({ ...key, scopeId: orgId, treeSize: cp.tree_size, signingKeyId: cp.signing_key_id });
         continue;
       }
-      const coseSign1Bytes = envelopeBytes(cp.cose_sign1);
-      const outcome = verifyCoseSign1(coseSign1Bytes, key.spkiBase64);
       // Fail closed on ANY non-ok outcome; see the vault-checkpoint site.
-      if (outcome !== 'ok') {
-        failures.push({
-          code:
-            outcome === 'unsupported-key-algorithm'
-              ? 'CHAIN_UNSUPPORTED_ALGORITHM'
-              : 'TENANT_CHECKPOINT_SIGNATURE_INVALID',
-          message:
-            outcome === 'unsupported-key-algorithm'
-              ? `Org ${orgId}: checkpoint ${cp.id}'s signature could NOT BE CHECKED. Its signing key ${cp.signing_key_id} ${describeUnsupportedAlgorithm(key.spkiBase64)}`
-              : `Org ${orgId}: checkpoint ${cp.id} COSE_Sign1 signature does not verify (${outcome})`,
-          scopeId: orgId,
-          treeSize: cp.tree_size,
-          signingKeyId: cp.signing_key_id,
-        });
-        continue;
-      }
-      const window = keyWindowFailure(key, cp.checkpoint_at, 'Tree head', `Org ${orgId}: checkpoint ${cp.id}`, {
+      const failure = judgeSignedRow(key, verifyCoseSign1(envelopeBytes(cp.cose_sign1), key.spkiBase64), cp.checkpoint_at, 'Tree head', `Org ${orgId}: checkpoint ${cp.id}`, {
+        invalid: 'TENANT_CHECKPOINT_SIGNATURE_INVALID',
         notYetActive: 'TENANT_CHECKPOINT_KEY_NOT_YET_ACTIVE',
         expired: 'TENANT_CHECKPOINT_KEY_EXPIRED',
       });
-      if (window !== null) {
-        failures.push({ ...window, scopeId: orgId, treeSize: cp.tree_size, signingKeyId: cp.signing_key_id });
+      if (failure !== null) {
+        failures.push({ ...failure, scopeId: orgId, treeSize: cp.tree_size, signingKeyId: cp.signing_key_id });
       }
     }
   }

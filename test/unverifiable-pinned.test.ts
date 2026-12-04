@@ -322,3 +322,7 @@ describe('checks that need no computation read the same on a host that refuses E
     });
   }
 });
+
+// The FIPS-route dump rows under this file's verify() refusal.
+const { fipsRouteDumpProperty } = await import('./fips-route-dump-property.js');
+fipsRouteDumpProperty(verifyDump);

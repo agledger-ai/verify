@@ -614,7 +614,7 @@ export function es384Dump(forged: boolean | Uint8Array | 'wrong') {
  * the last Ed25519 key, which an ES384 key succeeded. With `keys: 2`, a first
  * Ed25519 key admitted that one.
  */
-export function ed25519HistoryDump(keys: 1 | 2 = 1) {
+export function ed25519HistoryDump(keys: 1 | 2 = 1, opts: { closedAt?: string } = {}) {
   const ed1 = generateKey();
   const ed2 = keys === 2 ? generateKey() : ed1;
   const es384 = generateEs384Key();
@@ -630,6 +630,57 @@ export function ed25519HistoryDump(keys: 1 | 2 = 1) {
     ...(keys === 2 ? [buildKeyStatement('succession', ed2, { endorser: ed1, signers: [ed1, ed2], activatedAt: T('10'), createdAt: T('10') })] : []),
     buildKeyStatement('succession', es384, { endorser: ed2, signers: [ed2, es384], activatedAt: '2026-03-01T00:00:00.000000Z', createdAt: '2026-03-01T00:00:00.000000Z' }),
   ];
+  if (opts.closedAt !== undefined) {
+    // The closure the ES384 key signs for the Ed25519 key it took over from,
+    // and the listed window that carries it.
+    dump.keyStatements.push(buildKeyStatement('closure', ed2, { endorser: es384, signers: [es384], activatedAt: keys === 2 ? T('10') : T('01'), retiredAt: opts.closedAt, createdAt: opts.closedAt }));
+    const row = dump.signingKeys.find((k) => k.key_id === ed2.keyId)!;
+    row.retired_at = `${opts.closedAt.slice(0, 23)}Z`;
+    row.status = 'retired';
+  }
   return { dump, ed1, ed2, es384 };
+}
+
+/**
+ * The FIPS route as a dump: the Ed25519 history, closed by the ES384 key at
+ * 2026-06-01, and rows made of it without the Server's keys. The last row of
+ * the first record carries no checkpoint, so only its own checks move.
+ */
+export function fipsRouteDumpRows(): { pins: { es: string; ed: string }; genuine: Dump; rows: Record<string, Dump> } {
+  const h = ed25519HistoryDump(1, { closedAt: '2026-06-01T00:00:00.000000Z' });
+  const withSignature = (signature: Uint8Array): Dump => {
+    const dump = cloneDump(h.dump);
+    const row = dump.vaultEntries[2]!;
+    const raw = Buffer.from(row.cose_sign1, 'base64');
+    // The envelope ends in the 64-byte Ed25519 signature, a byte string headed 0x58 0x40.
+    const head = signature.length < 24 ? [0x40 + signature.length] : [0x58, signature.length];
+    const envelope = Buffer.concat([raw.subarray(0, -66), Buffer.from(head), signature]);
+    row.cose_sign1 = envelope.toString('base64');
+    row.payload_hash = hash('sha256', envelope, 'hex');
+    return dump;
+  };
+  const appended = (createdAt: string): Dump => {
+    const dump = cloneDump(h.dump);
+    const prev = dump.vaultEntries[2]!;
+    dump.vaultEntries.splice(3, 0, buildVaultEntry({ recordId: 'record-aaaa', position: 4, previousHash: prev.payload_hash, entryType: 'RECORD_STATE_CHANGE', payload: { kind: 'transition', m: 'record-aaaa', n: 4 }, key: { ...h.ed1, opaque: true }, createdAt }));
+    return dump;
+  };
+  return {
+    pins: { es: pinOf(h.es384), ed: pinOf(h.ed1) },
+    genuine: h.dump,
+    rows: {
+      'last row, all-zero signature': withSignature(new Uint8Array(64)),
+      'last row, 63-byte signature': withSignature(new Uint8Array(63).fill(7)),
+      'last row, 65-byte signature': withSignature(new Uint8Array(65).fill(7)),
+      'last row, empty signature': withSignature(new Uint8Array(0)),
+      'row appended after the Ed25519 key retired': appended('2026-06-05T00:00:00.000Z'),
+      'row appended inside the window, garbage signature': appended('2026-02-02T00:00:00.000Z'),
+      'read-log leaf written after the Ed25519 key retired': (() => {
+        const dump = cloneDump(h.dump);
+        dump.orgAdminReads.at(-1)!.read_at = '2026-06-05T00:00:00.000Z';
+        return dump;
+      })(),
+    },
+  };
 }
 
