@@ -16,9 +16,9 @@
  *   1  VERIFICATION FAILED, the chain or log does not hold up
  *   2  NO VERDICT, the input could not be read or parsed at all
  *   3  NOT ANCHORED, a --trust-anchor was given and did not anchor the run
- *   4  COULD NOT VERIFY, the input was read, and this host refused to compute
- *      some of its signatures under algorithms this build supports; no entry
- *      was refuted
+ *   4  COULD NOT VERIFY, the input was read, this host refused to compute
+ *      some of its signatures under algorithms this build supports, and it
+ *      would be valid had those checks verified; no entry was refuted
  *
  * Collapsing those into a single nonzero code is what made an oversized vault
  * look like a tamper alarm. A gate wired to "nonzero means the chain is broken"
@@ -35,6 +35,7 @@ import {
   NOT_A_RECORD_EXPORT,
   auditVaultExportKind,
   buildAgentKeyRegistry,
+  uncomputableNote,
   unverifiableDetail,
   assertNotPinnedAndDistrusted,
   parseDistrustedKeys,
@@ -73,9 +74,9 @@ export const EXIT_CANNOT_VERIFY = 2;
  *  not met. */
 export const EXIT_NOT_ANCHORED = 3;
 
-/** The input was read, and every failure is a signature under an algorithm
- *  this build supports and this host refused to compute: nothing was refuted
- *  and nothing was verified. Not tampering evidence, and not a pass. */
+/** The input was read, and it would be valid had the signature checks this
+ *  host refused, under algorithms this build supports, verified: nothing was
+ *  refuted and nothing was verified. Not tampering evidence, and not a pass. */
 export const EXIT_UNVERIFIABLE = 4;
 
 const EXIT_BY_VERDICT: Readonly<Record<Verdict, number>> = {
@@ -437,15 +438,16 @@ Exit codes:
      and none is evidence of tampering: confirm the current pin with the
      operator and run again with it), or entries rest on an Ed25519, ES256 or
      ES384 key no history seal covers
-  4  COULD NOT VERIFY: the input was read, and this host refused to compute
-     some of its signatures; no entry was refuted (JSON verdict
-     "unverifiable"). Every failure is CHAIN_UNSUPPORTED_ALGORITHM under an
-     algorithm this verifier supports and this host refused, as this
-     verifier's own test of the host establishes: an Ed25519 signature on a
-     host whose OpenSSL FIPS provider is active, or an ML-DSA signature on a
-     Node.js build without ML-DSA. Nothing was found wrong and nothing was
+  4  COULD NOT VERIFY: the input was read, this host refused to compute
+     some of its signatures, and it would be valid if the checks this host
+     refused had verified; no entry was refuted (JSON verdict
+     "unverifiable"). "Refused" is this verifier's own test of the host: an
+     Ed25519 signature on a host whose OpenSSL FIPS provider is active, or an
+     ML-DSA signature on a Node.js build without ML-DSA. Findings that follow
+     from those checks (a closure or an entry the walk could not reach past
+     them) are listed and marked so. Nothing was found wrong and nothing was
      verified: re-run on a host whose runtime computes the algorithm. Anything
-     else failing beside them is 1, and so is a key of a type this verifier
+     else failing is 1, and so is a check under a key of a type this verifier
      cannot compute, which the input alone asserts.
 
 Codes 1, 2 and 4 mean different things. Treat only 1 as evidence of tampering.
@@ -456,8 +458,8 @@ Codes 1, 2 and 4 mean different things. Treat only 1 as evidence of tampering.
  * problem on a large vault produces one failure per entry, so printing them all
  * buries the finding under megabytes of the same line.
  */
-function failureLines(failures: readonly Failure[], failureCount: number, indent: string): string[] {
-  const lines = failures.map((f) => `${indent}[${f.code}] ${f.message}`);
+function failureLines(failures: readonly Failure[], failureCount: number, indent: string, mark: string | null = null): string[] {
+  const lines = failures.map((f) => `${indent}[${f.code}] ${f.message}${mark !== null && f.code !== UNSUPPORTED ? ` (${mark})` : ''}`);
   const withheld = failureCount - failures.length;
   if (withheld > 0) {
     lines.push(`${indent}... and ${withheld} more not shown (${failureCount} total)`);
@@ -643,6 +645,17 @@ function pinPredatesUpgrade(verdict: Verdict, keyTrust: KeyTrustReport, valid: b
 /** What a stale-pin report says beside the findings that follow from the pin. */
 const FROM_STALE_PIN = 'follows from the old pin, as the headline says; not evidence of tampering';
 
+/** What an unverifiable report says beside the findings that follow from the checks this host refused. */
+const FROM_REFUSED = 'follows from the checks this host could not compute, as the headline says; not evidence of tampering';
+
+const UNSUPPORTED = 'CHAIN_UNSUPPORTED_ALGORITHM';
+
+/** The mark a report puts beside a finding that is not one on its own, or null. */
+function consequenceMark(verdict: Verdict, keyTrust: KeyTrustReport, valid: boolean): string | null {
+  if (pinPredatesUpgrade(verdict, keyTrust, valid)) return FROM_STALE_PIN;
+  return verdict === 'unverifiable' ? FROM_REFUSED : null;
+}
+
 /** Prose wrapped to the report's width, each line indented. */
 function wrapped(text: string, indent: string, width = 96): string[] {
   const lines: string[] = [];
@@ -673,16 +686,19 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
     ];
   }
   if (verdict === 'failed') {
+    const note = uncomputableNote(uncomputable);
     return [
       `[FAIL] AGLedger offline verification (${kind})`,
       '  Verification FAILED: the chain, the read log or the key statements do not hold up.',
-      '  Each finding is listed below.',
+      '  Each finding is listed below, and "broken at" names the first that is not a check this',
+      '  host could not compute.',
+      ...(note === '' ? [] : wrapped(note, '  ')),
     ];
   }
   if (verdict === 'unverifiable') {
     return [
       `[COULD NOT VERIFY] AGLedger offline verification (${kind})`,
-      ...wrapped(`${unverifiableDetail(uncomputable)} ${kind === 'dump' ? 'Each one is listed below as CHAIN_UNSUPPORTED_ALGORITHM.' : 'The first is shown below under "broken at", as CHAIN_UNSUPPORTED_ALGORITHM, and the result lists each one.'}`, '  '),
+      ...wrapped(`${unverifiableDetail(uncomputable)} Each failure is listed below; the could-not-compute ones read CHAIN_UNSUPPORTED_ALGORITHM, and any other is marked as following from them.`, '  '),
     ];
   }
   if (pinPredatesUpgrade(verdict, keyTrust, valid)) {
@@ -728,7 +744,7 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
 }
 
 /** The key-anchoring section, shared by the dump and export reports. */
-function keyTrustLines(keyTrust: KeyTrustReport, indent: string, staleFindings = false): string[] {
+function keyTrustLines(keyTrust: KeyTrustReport, indent: string, mark: string | null = null): string[] {
   if (keyTrust.status === 'no_anchor') {
     return [`${indent}status      : NOT RUN (no --trust-anchor given; no key is anchored)`];
   }
@@ -745,7 +761,7 @@ function keyTrustLines(keyTrust: KeyTrustReport, indent: string, staleFindings =
   if (keyTrust.successorPins.length > 0) {
     lines.push(`${indent}handed to   : ${keyTrust.successorPins.join(', ')} (ML-DSA, from a pinned key; a classical pin does not reach it)`);
   }
-  lines.push(`${indent}findings    : ${keyTrust.findings.length}${staleFindings && keyTrust.findings.length > 0 ? ` (each ${FROM_STALE_PIN})` : ''}`);
+  lines.push(`${indent}findings    : ${keyTrust.findings.length}${mark !== null && keyTrust.findings.length > 0 ? ` (each ${mark})` : ''}`);
   for (const f of keyTrust.findings) {
     lines.push(`${indent}  [${f.code}] ${f.keyId === null ? '' : `key ${f.keyId}: `}${f.detail}`);
   }
@@ -779,10 +795,17 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   const lines: string[] = [];
   lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.uncomputable, report.vault.unsealedKeys.length));
   const stale = pinPredatesUpgrade(report.verdict, report.keyTrust, report.ok);
+  const mark = consequenceMark(report.verdict, report.keyTrust, report.ok);
   const fromStalePin = (count: number) => (stale && count > 0 ? ` (each ${FROM_STALE_PIN})` : '');
+  const listMark = stale ? null : mark;
+  if (report.brokenAt !== null) {
+    const b = report.brokenAt;
+    const where = [b.scopeId, b.position === undefined ? undefined : `pos ${b.position}`, b.leafIndex === undefined ? undefined : `leaf ${b.leafIndex}`].filter((x) => x !== undefined).join(' ');
+    lines.push(`  broken at: [${b.code}] ${where === '' ? '' : `${where}: `}${b.message}${mark !== null && b.code !== UNSUPPORTED ? ` (${mark})` : ''}`);
+  }
   lines.push('');
   lines.push('key anchoring');
-  lines.push(...keyTrustLines(report.keyTrust, '  ', stale));
+  lines.push(...keyTrustLines(report.keyTrust, '  ', mark));
   lines.push('');
   lines.push('audit_vault chain');
   lines.push(`  records     : ${report.vault.recordCount}`);
@@ -807,7 +830,7 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   if (sealLine !== null) lines.push(`  history seal: ${sealLine}`);
   lines.push(...report.vault.unsealedKeys.map((k) => unsealedKeyLine(k, '    ', 'dump')));
   lines.push(`  failures    : ${report.vault.failureCount}${fromStalePin(report.vault.failureCount)}`);
-  lines.push(...failureLines(report.vault.failures, report.vault.failureCount, '    '));
+  lines.push(...failureLines(report.vault.failures, report.vault.failureCount, '    ', listMark));
   if (report.vault.accountedCount > 0) {
     // Signed by a key the operator distrusts, before a key the walk trusts
     // retired it: the distrust entry accounts for them. Not verified and not
@@ -836,7 +859,7 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   }
   lines.push(`  failures         : ${report.orgAdminReads.failureCount}${fromStalePin(report.orgAdminReads.failureCount)}`);
   lines.push(
-    ...failureLines(report.orgAdminReads.failures, report.orgAdminReads.failureCount, '    '),
+    ...failureLines(report.orgAdminReads.failures, report.orgAdminReads.failureCount, '    ', listMark),
   );
   if (report.orgAdminReads.accountedCount > 0) {
     lines.push(`  accounted for    : ${report.orgAdminReads.accountedCount} (signed by a distrusted key before its retirement; not verified, and no root was compared for a tree head)`);
@@ -853,7 +876,6 @@ export function formatExportReportText(
 ): string {
   const lines: string[] = [];
   lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.uncomputable, result.historySeal.unsealedKeys.length));
-  const stale = pinPredatesUpgrade(result.verdict, result.keyTrust, result.valid);
   lines.push('');
   lines.push(`  record            : ${result.recordId}`);
   lines.push(`  entries           : ${result.verifiedEntries}/${result.totalEntries} verified`);
@@ -871,7 +893,8 @@ export function formatExportReportText(
   // from the same Server alike. Only the walk from a pin says a key is trusted,
   // so that is what the report states beside the provenance counters.
   lines.push('  key anchoring');
-  lines.push(...keyTrustLines(result.keyTrust, '    ', stale));
+  const mark = consequenceMark(result.verdict, result.keyTrust, result.valid);
+  lines.push(...keyTrustLines(result.keyTrust, '    ', mark));
   lines.push(
     `  agent signatures  : ${agentSignatureSummary(result.agentSignatures, result.optionalChecks.agent_signature, options.agentKeysSupplied ?? false, 0, !result.valid)}`,
   );
@@ -888,7 +911,7 @@ export function formatExportReportText(
   if (sealLine !== null) lines.push(`  history seal      : ${sealLine}`);
   lines.push(...result.historySeal.unsealedKeys.map((k) => unsealedKeyLine(k, '    ', 'export')));
   if (result.brokenAt) {
-    lines.push(`  broken at pos ${result.brokenAt.position}: [${result.brokenAt.code}] ${result.brokenAt.detail ?? ''}${stale ? ` (${FROM_STALE_PIN})` : ''}`);
+    lines.push(`  broken at pos ${result.brokenAt.position}: [${result.brokenAt.code}] ${result.brokenAt.detail ?? ''}${mark !== null && result.brokenAt.code !== UNSUPPORTED ? ` (${mark})` : ''}`);
   }
   // A PASS must not be read as vouching for unsigned display projections
   // (e.g. actorDisplayName). The attribution the export's guide points at

@@ -49,7 +49,7 @@ describe('a dump on a host that cannot compute Ed25519', () => {
     expect(report.verdict).toBe('unverifiable');
     const total = report.vault.failureCount + report.orgAdminReads.failureCount;
     expect(report.vault.failureCodes).toEqual(['CHAIN_UNSUPPORTED_ALGORITHM']);
-    expect(report.uncomputable).toEqual({ count: total, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }] });
+    expect(report.uncomputable).toEqual({ count: total, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }], consequences: [] });
   });
 
   it('pinned on its own key, is unverifiable too', () => {
@@ -59,15 +59,23 @@ describe('a dump on a host that cannot compute Ed25519', () => {
     expect(report.verdict).toBe('unverifiable');
   });
 
-  it('with a key of a type this verifier cannot compute among its keys, is failed', () => {
+  it('with an entry checked under a key of a type this verifier cannot compute, is failed', () => {
     const { dump } = buildHappyDump();
     const mixed = cloneDump(dump);
     const x25519 = generateKeyPairSync('x25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
     mixed.signingKeys.push({ ...mixed.signingKeys[0]!, key_id: 'ab'.repeat(8), public_key: x25519, algorithm: 'X25519' });
+    mixed.vaultEntries[1]!.signing_key_id = 'ab'.repeat(8);
     const report = verifyDump(mixed);
-    expect(report.vault.failureCodes).toEqual(['CHAIN_UNSUPPORTED_ALGORITHM']);
     expect(report.uncomputable.algorithms).toEqual([{ algorithm: 'Ed25519', cause: 'host' }, { algorithm: null, cause: 'build' }]);
     expect(report.verdict).toBe('failed');
+  });
+
+  it('with a key of a type this verifier cannot compute that checks nothing, is unverifiable: that key changes no outcome', () => {
+    const { dump } = buildHappyDump();
+    const mixed = cloneDump(dump);
+    const x25519 = generateKeyPairSync('x25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    mixed.signingKeys.push({ ...mixed.signingKeys[0]!, key_id: 'ab'.repeat(8), public_key: x25519, algorithm: 'X25519' });
+    expect(verifyDump(mixed).verdict).toBe('unverifiable');
   });
 
   it('with one entry altered beside them, is failed', () => {
@@ -118,7 +126,8 @@ describe('an /audit-export on a host that cannot compute Ed25519', () => {
 
   it('--help documents exit 4', () => {
     const help = runCli(['--help']).stdout;
-    expect(help).toMatch(/ 4 {2}COULD NOT VERIFY: the input was read, and this host refused to compute/);
-    expect(flat(help)).toContain('a key of a type this verifier cannot compute, which the input alone asserts');
+    expect(help).toMatch(/ 4 {2}COULD NOT VERIFY: the input was read, this host refused to compute/);
+    expect(flat(help)).toContain('it would be valid if the checks this host refused had verified');
+    expect(flat(help)).toContain('a check under a key of a type this verifier cannot compute, which the input alone asserts');
   });
 });

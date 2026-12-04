@@ -15,6 +15,7 @@ import {
   withoutPin,
   type VerifyDumpOptions,
 } from './dump-verifier.js';
+import { verifyAsIfHostComputed } from '@agledger/verify-core';
 import { DumpBatches } from './batches.js';
 import { DumpHistorySeals } from './history-seals.js';
 import { DEFAULT_FILENAMES, loadCompanions, streamBatchLeaves, streamHistorySealLeaves, streamVaultEntries, type DumpFiles } from './loader.js';
@@ -62,5 +63,6 @@ export function verifyDumpStreaming(
     keys,
     () => verifyDumpStreaming(dumpDir, filenames, withoutPin(options)).ok,
     (trustAnchors) => verifyDumpStreaming(dumpDir, filenames, { ...options, trustAnchors }).ok,
+    () => verifyAsIfHostComputed(() => verifyDumpStreaming(dumpDir, filenames, options).ok),
   );
 }

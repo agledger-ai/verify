@@ -778,7 +778,7 @@ describe('JSON reports of a dump and an export', () => {
     const exp = JSON.parse(runCli([join(corpus, 'export', 'history-sealed-valid.json'), ...pin, '-f', 'json']).stdout) as VerifyExportResult;
     expect(Object.keys(dump.keyTrust).sort()).toEqual(Object.keys(exp.keyTrust).sort());
     expect(dump.keyTrust.successorPins).toEqual(exp.keyTrust.successorPins);
-    expect(dump.uncomputable).toEqual({ count: 0, algorithms: [] });
-    expect(exp.uncomputable).toEqual({ count: 0, algorithms: [] });
+    expect(dump.uncomputable).toEqual({ count: 0, algorithms: [], consequences: [] });
+    expect(exp.uncomputable).toEqual({ count: 0, algorithms: [], consequences: [] });
   });
 });

@@ -1,11 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCli, EXIT_VERIFICATION_FAILED } from '../src/cli.js';
 import { verifyDump } from '../src/dump-verifier.js';
-import { buildHappyDump, cloneDump } from './fixtures.js';
+import { buildHappyDump, cloneDump, pinOf } from './fixtures.js';
 import { DEFAULT_FILENAMES } from '../src/loader.js';
 import type { VerifyReport } from '../src/types.js';
 
@@ -16,6 +16,20 @@ import type { VerifyReport } from '../src/types.js';
  * cannot move a tampered input off FAIL, exit 1.
  */
 const CORPUS = join(import.meta.dirname, '..', 'testdata', 'conformance');
+
+// Counts the counterfactual reruns the dump verifier starts, which a host that
+// computes every algorithm must never see.
+const reruns = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@agledger/verify-core', async () => {
+  const actual = await vi.importActual<typeof import('@agledger/verify-core')>('@agledger/verify-core');
+  return {
+    ...actual,
+    verifyAsIfHostComputed: <T>(run: () => T): T => {
+      reruns.count++;
+      return actual.verifyAsIfHostComputed(run);
+    },
+  };
+});
 
 const foreignKey = (type: 'x25519' | 'rsa'): string =>
   (type === 'rsa' ? generateKeyPairSync('rsa', { modulusLength: 2048 }) : generateKeyPairSync('x25519'))
@@ -94,4 +108,31 @@ describe('a tampered input whose key is swapped for one this verifier cannot com
       expect(text.stdout).not.toContain('Nothing was found wrong');
     });
   }
+});
+
+describe('on a host that computes every algorithm this verifier supports', () => {
+  const DIR = join(import.meta.dirname, 'fixtures', 'es384-successor');
+  const PINS = JSON.parse(readFileSync(join(DIR, 'pins.json'), 'utf8')) as Record<string, { ed25519: string; es384: string }>;
+
+  it('an export from a Server that moved from Ed25519 to ES384 passes under each pin', () => {
+    for (const [name, pins] of Object.entries(PINS)) {
+      expect(runCli([join(DIR, name)]).exitCode).toBe(0);
+      for (const anchors of [[pins.ed25519], [pins.es384], [pins.ed25519, pins.es384]]) {
+        const r = runCli([join(DIR, name), ...anchors.flatMap((a) => ['--trust-anchor', a]), '-f', 'json']);
+        expect(r.exitCode).toBe(0);
+        expect((JSON.parse(r.stdout) as { verdict: string }).verdict).toBe('trusted');
+      }
+    }
+  });
+
+  it('a dump, pinned or not, altered or not, starts no counterfactual rerun', () => {
+    reruns.count = 0;
+    const { dump, key } = buildHappyDump();
+    expect(verifyDump(dump).verdict).toBe('unanchored');
+    const altered = cloneDump(dump);
+    altered.vaultEntries[1]!.payload_hash = 'cc'.repeat(32);
+    expect(verifyDump(altered).verdict).toBe('failed');
+    expect(verifyDump(altered, { trustAnchors: [pinOf(key)] }).verdict).toBe('failed');
+    expect(reruns.count).toBe(0);
+  });
 });

@@ -250,6 +250,10 @@ export interface VaultChainsReport {
    * vault keys' to these.
    */
   uncomputableAlgorithms: UncomputableAlgorithm[];
+  /** The first failure found, listed or not; null when none. */
+  firstFailure: Failure | null;
+  /** The first failure found that is not CHAIN_UNSUPPORTED_ALGORITHM, listed or not; null when none. */
+  firstRefutation: Failure | null;
   /**
    * Capped sample, oldest first, of entries a distrusted key signed that its
    * `distrustedKeys` entry and a retirement signed by a key the walk trusts
@@ -373,6 +377,10 @@ export interface TenantAdminReadsReport {
   failureCodes: FailureCode[];
   /** How many of `failureCount` are CHAIN_UNSUPPORTED_ALGORITHM (see the vault report). */
   uncomputableCount: number;
+  /** The first failure found, listed or not; null when none. */
+  firstFailure: Failure | null;
+  /** The first failure found that is not CHAIN_UNSUPPORTED_ALGORITHM, listed or not; null when none. */
+  firstRefutation: Failure | null;
   /** Capped sample of leaves and tree heads set aside. See {@link AccountedReadLogEntry}. */
   accounted: AccountedReadLogEntry[];
   /** Total leaves and tree heads set aside, including any beyond the cap. */
@@ -410,6 +418,14 @@ export interface VerifyReport {
    */
   ok: boolean;
   verdict: Verdict;
+  /**
+   * The failure to name first, null when nothing failed. On a `failed` report,
+   * the first failure that is not a check this host or build could not compute
+   * (vault, then org_admin_reads, then the key statements), so a host that
+   * refuses an algorithm cannot hide the real break behind its own refusals.
+   * Otherwise the first failure found.
+   */
+  brokenAt: Failure | null;
   /**
    * The signature checks that could not be computed on this host or by this
    * build, counted over both sections, and the algorithms of the keys behind

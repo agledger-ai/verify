@@ -83,8 +83,10 @@ import {
   sealedVerdict,
   settleKeyTrust,
   trustKeyFromDumpRow,
+  isVerifyingAsIfHostComputed,
   uncomputableAlgorithms,
   unverifiableVerdict,
+  verifyAsIfHostComputed,
   verdictOf,
   verifyChain,
   verifyCoseSign1,
@@ -103,6 +105,7 @@ import {
   type NormalizedEntry,
   type OptionalCheck,
   type UncomputableAlgorithm,
+  type Verdict,
   type VerificationKey,
 } from '@agledger/verify-core';
 import type {
@@ -256,15 +259,24 @@ class CappedSink<T> {
   }
 }
 
-/** Also keeps every distinct code, and counts the could-not-compute ones. */
+/**
+ * Also keeps every distinct code, counts the could-not-compute ones, and holds
+ * the first failure and the first that is not a could-not-compute, past the
+ * cap: on a large vault a host that refuses the algorithm can fill the listed
+ * sample before the real break is reached.
+ */
 class FailureSink extends CappedSink<Failure> {
   readonly codes = new Set<FailureCode>();
   uncomputable = 0;
+  first: Failure | null = null;
+  firstRefutation: Failure | null = null;
 
   override push(item: Failure): void {
     super.push(item);
     this.codes.add(item.code);
+    this.first ??= item;
     if (item.code === 'CHAIN_UNSUPPORTED_ALGORITHM') this.uncomputable++;
+    else this.firstRefutation ??= item;
   }
 }
 
@@ -881,6 +893,8 @@ export function verifyVaultChains(
     failureCount: failures.count,
     failureCodes: [...failures.codes],
     uncomputableCount: failures.uncomputable,
+    firstFailure: failures.first,
+    firstRefutation: failures.firstRefutation,
     uncomputableAlgorithms: failures.uncomputable === 0 ? [] : uncomputableAlgorithms([
       ...agentKeys.values(),
       ...[...(federationKeys?.values() ?? [])].flatMap((list) => list.map((k) => k.publicKey)),
@@ -1396,6 +1410,8 @@ export function verifyOrgAdminReadsChains(
     failureCount: failures.count,
     failureCodes: [...failures.codes],
     uncomputableCount: failures.uncomputable,
+    firstFailure: failures.first,
+    firstRefutation: failures.firstRefutation,
     accounted: accounted.listed,
     accountedCount: accounted.count,
   };
@@ -1413,6 +1429,7 @@ export function assembleReport(
   keys: DumpKeyTrust,
   passesUnpinned?: () => boolean,
   passesPinnedOn?: (trustAnchors: string[]) => boolean,
+  passesIfComputed?: () => boolean,
 ): VerifyReport {
   // Under a walk every key a vault signature verifies against is anchored, so
   // the signed entries are the anchored signatures; with none, the pin proves
@@ -1423,26 +1440,49 @@ export function assembleReport(
   const keyTrust = settleKeyTrust(keys.report, vault.signedEntries);
   const failed = vault.failureCount > 0 || orgAdminReads.failureCount > 0 || keyTrust.findings.length > 0;
   const failureCodes = [...vault.failureCodes, ...orgAdminReads.failureCodes, ...keyTrust.findings.map((f) => f.code)];
-  const uncomputableCount = vault.uncomputableCount + orgAdminReads.uncomputableCount;
-  // A dump whose only failures are signatures under algorithms this build
-  // supports and this host refused is `unverifiable`, ahead of every reading
-  // below; one under an algorithm this build cannot compute stays `failed`
-  // (see isUnverifiable). Otherwise an
-  // unsealed key rests on its classical signatures alone, which no ML-DSA
-  // key vouches for: such a report is never `trusted`. A key lands in
-  // `unsealedKeys` through an entry or a checkpoint it signed.
+  // Every signature check that could not be computed: the failures that say
+  // so, and the key statements the walk could not check.
+  const uncomputableCount = vault.uncomputableCount + orgAdminReads.uncomputableCount + (keys.trust?.statements.unverifiable ?? 0);
   const algorithms = uncomputableCount === 0 ? [] : mergeAlgorithms(
     uncomputableAlgorithms([...keys.registry.values()].map((k) => k.spkiBase64)),
     vault.uncomputableAlgorithms,
   );
-  const verdict = unverifiableVerdict(
-    { valid: !failed, failureCodes, algorithms },
-    () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
-  );
+  // A dump that would pass had the checks this host refused, under algorithms
+  // this build supports, verified is `unverifiable`, ahead of every reading
+  // below (see isUnverifiable; `passesIfComputed` is that rerun). Otherwise an
+  // unsealed key rests on its classical signatures alone, which no ML-DSA key
+  // vouches for: such a report is never `trusted`. A key lands in
+  // `unsealedKeys` through an entry or a checkpoint it signed. A rerun inside
+  // verifyAsIfHostComputed reads only `ok`, so it takes no verdict of its own.
+  const verdict: Verdict = isVerifyingAsIfHostComputed()
+    ? (failed ? 'failed' : 'unanchored')
+    : unverifiableVerdict(
+      { valid: !failed, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: passesIfComputed ?? (() => false) },
+      () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
+    );
+  const findingAsFailure = (f: KeyTrustReport['findings'][number]): Failure => ({
+    code: f.code,
+    message: f.detail,
+    ...(f.keyId === null ? {} : { signingKeyId: f.keyId }),
+  });
+  // Key-statement findings are never could-not-compute: a statement this host
+  // refused is unverifiable, not a finding.
+  const firstFinding = keyTrust.findings[0];
+  const brokenAt = !failed
+    ? null
+    : verdict === 'failed'
+      ? vault.firstRefutation ?? orgAdminReads.firstRefutation ?? (firstFinding === undefined ? null : findingAsFailure(firstFinding))
+        ?? vault.firstFailure ?? orgAdminReads.firstFailure
+      : vault.firstFailure ?? orgAdminReads.firstFailure ?? (keyTrust.findings[0] === undefined ? null : findingAsFailure(keyTrust.findings[0]));
   return {
     ok: !failed,
     verdict,
-    uncomputable: { count: uncomputableCount, algorithms },
+    brokenAt,
+    uncomputable: {
+      count: uncomputableCount,
+      algorithms,
+      consequences: verdict === 'unverifiable' ? [...new Set(failureCodes.filter((c) => c !== 'CHAIN_UNSUPPORTED_ALGORITHM'))] : [],
+    },
     keyTrust,
     vault,
     orgAdminReads,
@@ -1475,6 +1515,7 @@ export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyR
     keys,
     () => verifyDump(dump, withoutPin(options)).ok,
     (trustAnchors) => verifyDump(dump, { ...options, trustAnchors }).ok,
+    () => verifyAsIfHostComputed(() => verifyDump(dump, options).ok),
   );
 }
 
