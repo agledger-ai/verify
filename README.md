@@ -456,7 +456,8 @@ To supply cert keys the dump does not sign itself, add them to the options:
 ```ts
 import { verifyDumpStreaming } from '@agledger/verify';
 
-const agentKey = { kty: 'OKP', crv: 'Ed25519', x: 'BKOgK3KibE8BZH8SXTX9dmAXcwgocTMHIv-R_eRB2lo' } as const;
+// The agent's own publicKeyJwk, as it sent it at cert exchange.
+const agentKey = { kty: 'EC', crv: 'P-384', x: 'qc7r...', y: 'Xk2f...' } as const;
 const report = verifyDumpStreaming('/path/to/dump', undefined, { agentKeys: [agentKey] });
 
 console.log(report.vault.optionalChecks.agent_signature); // 'applied' once a key matched
@@ -477,8 +478,8 @@ ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key of a Server before
 registered):
 
 ```bash
-agledger-verify ./dump --federation-key hub-b=MCowBQYDK2VwAyEA...
-agledger-verify export.json --federation-key hub-b=MCowBQYDK2VwAyEA...
+agledger-verify ./dump --federation-key hub-b=MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE...
+agledger-verify export.json --federation-key hub-b=MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAE...
 ```
 
 A sealed signature that does not verify under that key, a sealed key that is

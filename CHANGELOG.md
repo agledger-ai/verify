@@ -27,6 +27,11 @@ Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and
 
 - **A key-history statement that does not verify takes no part.** `--federation-key-history` used to refuse a history holding any statement that does not verify. It now leaves that statement out, with the keys it alone links, and refuses the history only when it admits none of the keys given by `--federation-key` for that hub.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
+- The README's `agentKeys` example is a P-384 cert key and its `--federation-key` examples are ES384 keys, the forms a Server from 4.0.0 issues.
+
+### Fixed
+
+- **`agledger-verify` writes the whole report to a pipe.** A report larger than the pipe's buffer (a JSON report on a dump with many failures or accounted entries) was cut off when read through a pipe, as with `agledger-verify ./dump -f json | jq`, because the process exited before stdout drained. It now exits once the report is written, with the same exit code.
 
 ## [2.2.0] - 2026-11-23
 
