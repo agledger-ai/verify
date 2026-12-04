@@ -68,6 +68,11 @@ agledger-verify <target>... [--trust-anchor sha256:<hex>]...
                 [--report-format text|json]
                 [--keys <file>] [--require-key-id <id>]
                 [--require-supplied-keys]
+agledger-verify <checkpoint.json> --keys <file> [--trust-anchor sha256:<hex>]...
+                [--proof <proof.json> [--leaf <entry.json>]]
+                [--cosign-key <witnessKeyId>=<key>]... [--require-cosignature]
+agledger-verify <org-reads.json>... <checkpoints.json>... --keys <file>
+                [--trust-anchor sha256:<hex>]...
 ```
 
 `<target>` is auto-detected:
@@ -88,6 +93,9 @@ agledger-verify <target>... [--trust-anchor sha256:<hex>]...
   can be, where its `nextCursor` resumes), whatever the files are named.
   Verified with
   `verifyBulkExport` and `verifySchemaChainExport` from `@agledger/verify-core`.
+- the **org-read log**, as `GET /v1/audit/org-reads` and its checkpoints serve
+  it: a signed tree head, or pages of the two listings (see "The org-read
+  log" below).
 
 ```bash
 # Every page of the bulk export, one file each.
@@ -174,6 +182,47 @@ body is reported as client-hashed rather than re-bound.
 `agledger-verify --version` prints the verifier's version and the
 `@agledger/verify-core` it runs on, for the audit record of which verifier
 produced a result.
+
+### The org-read log
+
+Every read an org admin makes of another party's record is a leaf of a
+per-org RFC 9162 Merkle tree, and the Server signs a tree head over it. Save
+the documents the API serves and verify them offline:
+
+```bash
+# One signed tree head: an item of GET /v1/audit/org-reads/checkpoints.
+agledger-verify checkpoint.json --keys verification-keys.json --trust-anchor sha256:<hex>
+# A read is in it: GET .../checkpoints/{id}/proof?leaf=<n>, and the row of GET /v1/audit/org-reads.
+agledger-verify checkpoint.json --proof proof.json --leaf entry.json --keys verification-keys.json --trust-anchor sha256:<hex>
+# Pages of both listings, in any order.
+agledger-verify org-reads-*.json checkpoints-*.json --keys verification-keys.json --trust-anchor sha256:<hex>
+```
+
+- A **tree head**'s signed claim is held to the tree size, root, org, log, key
+  id and `checkpointAt` served beside it, and its signature to the key
+  `--keys` gives (`GET /v1/verification-keys`, required: a tree head carries
+  no key), walked from `--trust-anchor` and placed in the key's window at
+  `checkpointAt`. `--distrusted-key` applies as on an export.
+- An **inclusion proof** (`--proof`) is held to that tree head (index, tree
+  size, root) and its audit path walked from the leaf to the signed root.
+  `--leaf` takes a row of `GET /v1/audit/org-reads`, or a page holding the row
+  at the proof's index: the listing serves no envelope, so the row's leaf
+  hash is placed in the tree and its other columns (record, reader, time,
+  context) are bound to nothing signed, as the report says. A dump's
+  `org_admin_reads` row saved as JSON carries its envelope: its leaf hash is
+  recomputed from those bytes, its signature verified, and its columns held
+  to its signed claim.
+- A **walk** of the listing pages recomputes the root of every tree head the
+  leaves reach from index 0 and holds it to the signed root. The report names
+  the largest tree head that holds the leaves (`held to`) and the leaves after
+  it that only the listing holds.
+- A **witness co-signature** is verified over the tree head's envelope bytes
+  (the decoded `coseSign1Base64`) under the key `--cosign-key
+  <witnessKeyId>=<base64 SPKI>` gives, read as hex or base64.
+  `--require-cosignature` fails a tree head without one.
+
+The exit codes below apply. `--report-format json` prints verify-core's result
+with a `kind` of `org-read-checkpoint`, `org-read-proof` or `org-read-log`.
 
 ### Exit codes
 
@@ -879,9 +928,10 @@ caller need not add a second dependency.
 
 ## Witness cosignatures
 
-Witness cosignatures are kept verbatim and reported with their checkpoint id
-and witness key id, for you to check under the witness's own key. The
-customer chooses that key and its algorithm out of band.
+In a dump, witness cosignatures are kept verbatim and reported with their
+checkpoint id and witness key id. The customer chooses the witness key and its
+algorithm out of band. Give a tree head from the API with `--cosign-key` to
+verify its co-signature (see "The org-read log").
 
 ## Wire format
 

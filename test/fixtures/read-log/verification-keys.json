@@ -1,0 +1,21 @@
+{
+  "data": [
+    {
+      "keyId": "15d63684b387235c",
+      "publicKey": "MCowBQYDK2VwAyEAsRUegebUyHRO0C3kCEYOfsZkx/qZD1SDdR6WxvjZ1CI=",
+      "algorithm": "Ed25519",
+      "status": "active",
+      "activatedAt": "2026-12-03T08:11:36.292Z",
+      "retiredAt": null,
+      "statements": [
+        {
+          "kind": "genesis",
+          "cose": [
+            "0oRYO6MBJwN4K2FwcGxpY2F0aW9uL3ZuZC5hZ2xlZGdlci5rZXktc3RhdGVtZW50K2Nib3IESBXWNoSzhyNcoFkBBKRjaWF0GmsRJDljaXNzdmh0dHBzOi8vYWdsZWRnZXIubG9jYWxjdHlwZ2dlbmVzaXNnc3ViamVjdKVjYWxnZ0VkMjU1MTlja2lkcDE1ZDYzNjg0YjM4NzIzNWNkc3BraVgsMCowBQYDK2VwAyEAsRUegebUyHRO0C3kCEYOfsZkx/qZD1SDdR6WxvjZ1CJqc3BraVNoYTI1NnhAMTVkNjM2ODRiMzg3MjM1YzQ3ZmUzYTgxZTMwMDRiOTI4ZjRlYTUzNTIzNmEyYzFiNDc0NjVjZTVmZGQ3Y2UwZWthY3RpdmF0ZWRBdHgbMjAyNi0xMi0wM1QwODoxMTozNi4yOTI0MDNaWEBkcPoHLpEWwxOdpVJ6pO8Ka2E35KXSS3SL/r2bDFCE4WRZSw+H1FhUpl/xrs3THK6f+kfDXpHEnKsKNXXrfygM"
+          ]
+        }
+      ]
+    }
+  ],
+  "keyStatementFormat": "application/vnd.agledger.key-statement+cbor"
+}

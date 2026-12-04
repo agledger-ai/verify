@@ -1,0 +1,13 @@
+{
+  "id": "5ca1c41f-1ce6-4d06-8457-576883722505",
+  "orgId": "b4deed24-9916-41df-bf7a-33a5536438ff",
+  "leafIndex": 1,
+  "leafHash": "dcec4fee2d676b083548f41e4b81e93a60f2855290a288a9ac39e594f57b311d",
+  "recordId": "e6dd7a72-6896-4b92-af67-52cdcf236721",
+  "callerKeyId": "16089b1c-b45b-483c-b16f-9d6b39a26283",
+  "callerOidc": null,
+  "filterApplied": "org-admin",
+  "readContext": "interactive",
+  "exportBatchId": null,
+  "readAt": "2026-12-03T08:11:45.632Z"
+}

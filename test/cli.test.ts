@@ -129,6 +129,10 @@ describe('parseArgs', () => {
     asOf: null,
     complianceRecords: [],
     checkpoints: [],
+    proof: null,
+    leaf: null,
+    cosignKeys: [],
+    requireCosignature: false,
   };
 
   it('captures target and defaults to text report format', () => {
