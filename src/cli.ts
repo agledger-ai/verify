@@ -16,8 +16,9 @@
  *   1  VERIFICATION FAILED, the chain or log does not hold up
  *   2  NO VERDICT, the input could not be read or parsed at all
  *   3  NOT ANCHORED, a --trust-anchor was given and did not anchor the run
- *   4  COULD NOT VERIFY, the input was read, and this host could not compute
- *      some of its signatures; no entry was refuted
+ *   4  COULD NOT VERIFY, the input was read, and this host refused to compute
+ *      some of its signatures under algorithms this build supports; no entry
+ *      was refuted
  *
  * Collapsing those into a single nonzero code is what made an oversized vault
  * look like a tamper alarm. A gate wired to "nonzero means the chain is broken"
@@ -72,9 +73,9 @@ export const EXIT_CANNOT_VERIFY = 2;
  *  not met. */
 export const EXIT_NOT_ANCHORED = 3;
 
-/** The input was read, and every failure is a signature this host or this
- *  build could not compute: nothing was refuted and nothing was verified. Not
- *  tampering evidence, and not a pass. */
+/** The input was read, and every failure is a signature under an algorithm
+ *  this build supports and this host refused to compute: nothing was refuted
+ *  and nothing was verified. Not tampering evidence, and not a pass. */
 export const EXIT_UNVERIFIABLE = 4;
 
 const EXIT_BY_VERDICT: Readonly<Record<Verdict, number>> = {
@@ -436,14 +437,16 @@ Exit codes:
      and none is evidence of tampering: confirm the current pin with the
      operator and run again with it), or entries rest on an Ed25519, ES256 or
      ES384 key no history seal covers
-  4  COULD NOT VERIFY: the input was read, and this host could not compute
+  4  COULD NOT VERIFY: the input was read, and this host refused to compute
      some of its signatures; no entry was refuted (JSON verdict
-     "unverifiable"). Every failure is CHAIN_UNSUPPORTED_ALGORITHM: an
-     Ed25519 signature on a host whose OpenSSL FIPS provider is active, an
-     ML-DSA signature on a Node.js build without ML-DSA, or an algorithm this
-     verifier build cannot compute. Nothing was found wrong and nothing was
-     verified: re-run on a host whose runtime computes the algorithm, or
-     upgrade the verifier or Node.js. Anything else failing beside them is 1.
+     "unverifiable"). Every failure is CHAIN_UNSUPPORTED_ALGORITHM under an
+     algorithm this verifier supports and this host refused, as this
+     verifier's own test of the host establishes: an Ed25519 signature on a
+     host whose OpenSSL FIPS provider is active, or an ML-DSA signature on a
+     Node.js build without ML-DSA. Nothing was found wrong and nothing was
+     verified: re-run on a host whose runtime computes the algorithm. Anything
+     else failing beside them is 1, and so is a key of a type this verifier
+     cannot compute, which the input alone asserts.
 
 Codes 1, 2 and 4 mean different things. Treat only 1 as evidence of tampering.
 `;

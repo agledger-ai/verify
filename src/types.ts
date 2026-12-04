@@ -27,6 +27,7 @@ import type {
   KeyTrustReport,
   OptionalCheck,
   Uncomputable,
+  UncomputableAlgorithm,
 } from '@agledger/verify-core';
 import type { BatchHeadDump, BatchLeafDump } from './batches.js';
 import type { HistorySealDump, HistorySealLeafDump } from './history-seals.js';
@@ -243,6 +244,13 @@ export interface VaultChainsReport {
    */
   uncomputableCount: number;
   /**
+   * The algorithms of the agent and federation keys these chains were
+   * checked under that this host or build cannot compute, empty when
+   * `uncomputableCount` is 0. The report's `uncomputable.algorithms` adds the
+   * vault keys' to these.
+   */
+  uncomputableAlgorithms: UncomputableAlgorithm[];
+  /**
    * Capped sample, oldest first, of entries a distrusted key signed that its
    * `distrustedKeys` entry and a retirement signed by a key the walk trusts
    * account for (`CHAIN_SIGNED_BY_DISTRUSTED_KEY`), as the Server's scan lists
@@ -384,10 +392,12 @@ export interface TenantAdminReadsReport {
  *     (`vault.unsealedKeys`). So does a pinned run that failed only because
  *     the pin was not met, or only because the pin predates the move to
  *     ML-DSA (`ok` false).
- *   - `unverifiable`: every failure is a signature this host or this build
- *     could not compute (CHAIN_UNSUPPORTED_ALGORITHM), and there is at least
- *     one. Nothing was found wrong and nothing was verified; `ok` is false.
- *     See `uncomputable`.
+ *   - `unverifiable`: every failure is a signature under an algorithm this
+ *     build supports and this host refused to compute
+ *     (CHAIN_UNSUPPORTED_ALGORITHM, cause `host`), and there is at least one.
+ *     Nothing was found wrong and nothing was verified; `ok` is false. See
+ *     `uncomputable`. A key of a type this build cannot compute (cause
+ *     `build`) keeps the verdict `failed`.
  *   - `failed`: any other failure (see `failureCount` on each section and
  *     `keyTrust.findings`).
  */
@@ -402,9 +412,10 @@ export interface VerifyReport {
   verdict: Verdict;
   /**
    * The signature checks that could not be computed on this host or by this
-   * build, counted over both sections, and the algorithms of the dump's keys
-   * behind them. `unverifiableDetail` from @agledger/verify-core gives the
-   * sentence to show.
+   * build, counted over both sections, and the algorithms of the keys behind
+   * them (vault, agent and federation keys), on any verdict. Where the verdict
+   * is `unverifiable`, `unverifiableDetail` from @agledger/verify-core gives
+   * the sentence to show.
    */
   uncomputable: Uncomputable;
   /**

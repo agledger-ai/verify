@@ -118,7 +118,7 @@ produced a result.
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
 | `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included). |
 | `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. |
-| `4` | Could NOT verify. The input was read, and this host could not compute some of its signatures; no entry was refuted. Every failure is `CHAIN_UNSUPPORTED_ALGORITHM` (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
+| `4` | Could NOT verify. The input was read, and this host refused to compute some of its signatures under algorithms this verifier supports; no entry was refuted. Every failure is `CHAIN_UNSUPPORTED_ALGORITHM` (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
 `3` is neither: the run found no failure, but you asked for a pin and it did not
@@ -286,17 +286,28 @@ ML-DSA one; and an algorithm this build does not implement cannot be computed
 anywhere. Each such signature is `CHAIN_UNSUPPORTED_ALGORITHM`, which is not a
 failed signature: it was never checked.
 
-When every failure of a run is one of these, the run is unverifiable:
+When every failure of a run is one of these, and every algorithm behind them
+is one this verifier supports and this host refused, the run is unverifiable:
 
 - text: the headline is `[COULD NOT VERIFY]`, followed by how many signature
   checks could not be computed and under which algorithms, that nothing was
   found wrong and nothing was verified, that this is not evidence of tampering
   and not a pass, and what to do (re-run on a host whose runtime computes the
-  algorithm, or upgrade the verifier or Node.js). Each failure is still listed;
+  algorithm). Each failure is still listed;
 - JSON: `verdict` is `"unverifiable"`, `ok` (or `valid` for an export) is
   `false`, and `uncomputable` gives the count and the algorithms, each with
-  its cause (`host` or `build`);
+  its cause;
 - exit code `4`.
+
+The verdict is reserved for a refusal the verifier establishes on this host
+itself: it tests each algorithm it supports against a known answer, and
+nothing in the dump or export can change that result. So on a host that
+computes every algorithm this verifier supports, no input reads `[COULD NOT
+VERIFY]`. A key of a type this verifier cannot compute (an unrecognized key
+type, or ES512 or ES256K) is something the input alone asserts, so a run with
+one among its vault, agent or federation keys reads `[FAIL]`, exit `1`, with
+each such entry's detail saying to upgrade the verifier; `uncomputable` still
+names it, with the cause `build`.
 
 Anything else failing beside them (a hash mismatch, a signature that was
 checked and did not verify, a key-statement finding, a count that does not

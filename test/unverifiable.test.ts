@@ -30,6 +30,7 @@ vi.mock('node:crypto', async () => {
 });
 
 const { unverifiableDetail } = await import('@agledger/verify-core');
+const { generateKeyPairSync } = await import('node:crypto');
 const { runCli, EXIT_UNVERIFIABLE, EXIT_VERIFICATION_FAILED } = await import('../src/cli.js');
 const { verifyDump } = await import('../src/dump-verifier.js');
 const { buildHappyDump, cloneDump, pinOf } = await import('./fixtures.js');
@@ -56,6 +57,17 @@ describe('a dump on a host that cannot compute Ed25519', () => {
     const report = verifyDump(dump, { trustAnchors: [pinOf(key)] });
     expect(report.keyTrust.findings).toEqual([]);
     expect(report.verdict).toBe('unverifiable');
+  });
+
+  it('with a key of a type this verifier cannot compute among its keys, is failed', () => {
+    const { dump } = buildHappyDump();
+    const mixed = cloneDump(dump);
+    const x25519 = generateKeyPairSync('x25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    mixed.signingKeys.push({ ...mixed.signingKeys[0]!, key_id: 'ab'.repeat(8), public_key: x25519, algorithm: 'X25519' });
+    const report = verifyDump(mixed);
+    expect(report.vault.failureCodes).toEqual(['CHAIN_UNSUPPORTED_ALGORITHM']);
+    expect(report.uncomputable.algorithms).toEqual([{ algorithm: 'Ed25519', cause: 'host' }, { algorithm: null, cause: 'build' }]);
+    expect(report.verdict).toBe('failed');
   });
 
   it('with one entry altered beside them, is failed', () => {
@@ -105,6 +117,8 @@ describe('an /audit-export on a host that cannot compute Ed25519', () => {
   });
 
   it('--help documents exit 4', () => {
-    expect(runCli(['--help']).stdout).toMatch(/ 4 {2}COULD NOT VERIFY: the input was read, and this host could not compute/);
+    const help = runCli(['--help']).stdout;
+    expect(help).toMatch(/ 4 {2}COULD NOT VERIFY: the input was read, and this host refused to compute/);
+    expect(flat(help)).toContain('a key of a type this verifier cannot compute, which the input alone asserts');
   });
 });

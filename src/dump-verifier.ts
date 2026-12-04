@@ -102,6 +102,7 @@ import {
   type KeyTrustReport,
   type NormalizedEntry,
   type OptionalCheck,
+  type UncomputableAlgorithm,
   type VerificationKey,
 } from '@agledger/verify-core';
 import type {
@@ -880,6 +881,10 @@ export function verifyVaultChains(
     failureCount: failures.count,
     failureCodes: [...failures.codes],
     uncomputableCount: failures.uncomputable,
+    uncomputableAlgorithms: failures.uncomputable === 0 ? [] : uncomputableAlgorithms([
+      ...agentKeys.values(),
+      ...[...(federationKeys?.values() ?? [])].flatMap((list) => list.map((k) => k.publicKey)),
+    ]),
     accounted: accounted.listed,
     accountedCount: accounted.count,
     accountedCheckpoints: accountedCheckpoints.listed,
@@ -1419,26 +1424,39 @@ export function assembleReport(
   const failed = vault.failureCount > 0 || orgAdminReads.failureCount > 0 || keyTrust.findings.length > 0;
   const failureCodes = [...vault.failureCodes, ...orgAdminReads.failureCodes, ...keyTrust.findings.map((f) => f.code)];
   const uncomputableCount = vault.uncomputableCount + orgAdminReads.uncomputableCount;
-  // A dump whose only failures are signatures this host or build could not
-  // compute is `unverifiable`, ahead of every reading below. Otherwise an
+  // A dump whose only failures are signatures under algorithms this build
+  // supports and this host refused is `unverifiable`, ahead of every reading
+  // below; one under an algorithm this build cannot compute stays `failed`
+  // (see isUnverifiable). Otherwise an
   // unsealed key rests on its classical signatures alone, which no ML-DSA
   // key vouches for: such a report is never `trusted`. A key lands in
   // `unsealedKeys` through an entry or a checkpoint it signed.
+  const algorithms = uncomputableCount === 0 ? [] : mergeAlgorithms(
+    uncomputableAlgorithms([...keys.registry.values()].map((k) => k.spkiBase64)),
+    vault.uncomputableAlgorithms,
+  );
   const verdict = unverifiableVerdict(
-    { valid: !failed, failureCodes },
+    { valid: !failed, failureCodes, algorithms },
     () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
   );
   return {
     ok: !failed,
     verdict,
-    uncomputable: {
-      count: uncomputableCount,
-      algorithms: uncomputableCount === 0 ? [] : uncomputableAlgorithms([...keys.registry.values()].map((k) => k.spkiBase64)),
-    },
+    uncomputable: { count: uncomputableCount, algorithms },
     keyTrust,
     vault,
     orgAdminReads,
   };
+}
+
+/** The two lists as one, each algorithm and cause once, in the order first met. */
+function mergeAlgorithms(...lists: UncomputableAlgorithm[][]): UncomputableAlgorithm[] {
+  const seen = new Map<string, UncomputableAlgorithm>();
+  for (const a of lists.flat()) {
+    const id = `${a.cause}:${a.algorithm ?? ''}`;
+    if (!seen.has(id)) seen.set(id, a);
+  }
+  return [...seen.values()];
 }
 
 export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyReport {
