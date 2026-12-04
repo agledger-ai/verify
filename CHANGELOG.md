@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-04
+
+Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and an announced issuer change appear only in a 4.0.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.
+
 ### Added
 
 - **Dumps and exports from a Server that signs entries in batches.** A dump's `vault_batch_heads.ndjson` and `vault_batch_leaves.ndjson` are read when present, and an entry that carries the batch marker is verified through its leaf and the signed head (verify-core's `BATCH_UNATTESTED`, `BATCH_LEAF_MISMATCH` and `BATCH_HEAD_INVALID`). The report gains `vault.batchedEntries`, `vault.pendingEntries` and `vault.batchHeadCount`, and the text report a `batched` line. An `/audit-export` file reports `batched` and `pending` on its signature coverage line. New exports: `DumpBatches`, `batchChainKey`, `BATCH_FILENAMES`, `streamBatchLeaves`, and the `BatchHeadDump` and `BatchLeafDump` row types. `Dump` gains optional `batchHeads` and `batchLeaves`, and `verifyVaultChains` an optional fifth argument.
@@ -14,17 +18,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **The history seal.** A dump's `vault_history_seals.ndjson` and `vault_history_seal_leaves.ndjson` are read when present. With a `--trust-anchor` that reaches an ML-DSA key, every entry and vault checkpoint an Ed25519, ES256 or ES384 key signed is held to the seal an ML-DSA key signed at that key's retirement: at or below its chain's sealed tip, with the sealed tip the entry the dump holds (verify-core's `HISTORY_SEAL_INVALID`, `HISTORY_SEAL_EXCEEDED` and `HISTORY_SEAL_MISSING_CHAIN`). A classical key no seal covers leaves its entries valid and unsealed, and the dump reads `unanchored`, never `trusted`. The report gains `vault.sealedEntries`, `vault.unsealedEntries`, `vault.unsealedKeys` and `vault.historySealCount`, and the text report a `history seal` line for dumps and exports. New exports: `DumpHistorySeals`, `HISTORY_SEAL_FILENAMES`, `streamHistorySealLeaves`, and the `HistorySealDump` and `HistorySealLeafDump` row types. `Dump` gains optional `historySeals` and `historySealLeaves`, `DumpKeyTrust` an optional `trust`, and `verifyVaultChains` an optional sixth argument.
 - **`--agent-keys` takes ML-DSA-87, ML-DSA-65 and P-384 cert keys** (`{"kty":"AKP","alg","pub"}` and `{"kty":"EC","crv":"P-384","x","y"}`), and a dump's own `EPHEMERAL_CERT_ISSUED` entries supply keys of those forms too. An agent signature is verified under its cert key's own algorithm. Ed25519 cert keys verify as before.
 - The conformance corpus is regenerated from Server 4.0.0 and gains its federation kind (`manifest-federation.json`), with the corpus's `SPEC.md` now pinned in `CORPUS-LOCK.json`. The runners follow that spec: a vector is skipped only when this host cannot compute an algorithm it names; a failing vector's first failure carries its code; a pass reads the verdict the vector names, or `trusted` when it pins `trustAnchors` (which export vectors are now given); and every dump vector, the batched and history-seal ones included, runs through the streaming verifier the CLI uses.
-
-### Changed
-
-- **A key-history statement that does not verify takes no part.** `--federation-key-history` used to refuse a history holding any statement that does not verify. It now leaves that statement out, with the keys it alone links, and refuses the history only when it admits none of the keys given by `--federation-key` for that hub.
-
-## [2.3.0] - 2026-12-03
-
-Reads the exports and dumps of AGLedger Server 3.1.0. An embedded checkpoint and an announced issuer change appear only in a 3.1.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.
-
-### Added
-
 - **An `/audit-export` is held to the checkpoint it embeds, and its Receipts are verified** (verify-core's `checkpoint_evidence` and `receipts` checks). The checkpoint is signed, so an export cut below it fails `CHECKPOINT_ROW_MISSING` even with its stated counts deleted. A Receipt that does not prove its entry fails `RECEIPT_INVALID`.
 - **The issuer a dump's entries are signed under is tracked through the platform-ops chain.** An issuer that neither began the chain nor is reached by an `ISSUER_CHANGE_ANNOUNCED` and `ISSUER_CHANGED` pair, or an entry under a successor written before its announcement, fails `CHAIN_ISSUER_CHANGE_UNEXPLAINED`. A dump scoped to one org carries no platform-ops chain and is not checked.
 - **`org_admin_reads` rows carry `actor_oidc_iss` and `actor_oidc_sub`** when the Server records them, typed on `OrgAdminReadDump`. A row whose pair differs from the person its leaf signs as `predicate.on_behalf_of.oidc` fails `TENANT_READ_OIDC_MISMATCH`.
@@ -32,6 +25,7 @@ Reads the exports and dumps of AGLedger Server 3.1.0. An embedded checkpoint and
 
 ### Changed
 
+- **A key-history statement that does not verify takes no part.** `--federation-key-history` used to refuse a history holding any statement that does not verify. It now leaves that statement out, with the keys it alone links, and refuses the history only when it admits none of the keys given by `--federation-key` for that hub.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
 
 ## [2.2.0] - 2026-11-23
