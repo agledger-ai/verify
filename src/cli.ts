@@ -500,7 +500,7 @@ function historySealSummary(
     parts.push(`${counts.sealed} signed by an Ed25519, ES256 or ES384 key, each at or below its chain's tip in the history seal an ML-DSA key signed at that key's retirement`);
   }
   if (counts.unsealed > 0) {
-    parts.push(`${counts.unsealed} signed by ${counts.unsealedKeyCount === 1 ? 'a key' : `${counts.unsealedKeyCount} keys`} no seal covers, resting on that classical signature alone and NOT vouched for by an ML-DSA key: see below`);
+    parts.push(`${counts.unsealed} signed by ${counts.unsealedKeyCount === 1 ? 'a key' : `${counts.unsealedKeyCount} keys`} no seal covers, each resting on its classical signature alone and NOT vouched for by an ML-DSA key: see below`);
   } else if (counts.unsealedKeyCount > 0) {
     parts.push(`a checkpoint is signed by ${counts.unsealedKeyCount === 1 ? 'a key' : `${counts.unsealedKeyCount} keys`} no seal covers: see below`);
   }
@@ -607,7 +607,7 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
   if (verdict === 'trusted') {
     return [
       `[PASS] AGLedger offline verification (${kind})`,
-      '  Nothing failed, and every signature was checked under a key the signed key statements',
+      '  Nothing failed, and every Server signature was checked under a key the signed key statements',
       '  link to a --trust-anchor you gave.',
     ];
   }

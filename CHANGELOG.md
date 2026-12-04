@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **`--agent-keys` takes ML-DSA-87, ML-DSA-65 and P-384 cert keys** (`{"kty":"AKP","alg","pub"}` and `{"kty":"EC","crv":"P-384","x","y"}`), and a dump's own `EPHEMERAL_CERT_ISSUED` entries supply keys of those forms too. An agent signature is verified under its cert key's own algorithm. Ed25519 cert keys verify as before.
 - The conformance corpus is regenerated from Server 4.0.0 and gains its federation kind (`manifest-federation.json`), with the corpus's `SPEC.md` now pinned in `CORPUS-LOCK.json`. The runners follow that spec: a vector is skipped only when this host cannot compute an algorithm it names; a failing vector's first failure carries its code; a pass reads the verdict the vector names, or `trusted` when it pins `trustAnchors` (which export vectors are now given); and every dump vector, the batched and history-seal ones included, runs through the streaming verifier the CLI uses.
 
+### Changed
+
+- **A key-history statement that does not verify takes no part.** `--federation-key-history` used to refuse a history holding any statement that does not verify. It now leaves that statement out, with the keys it alone links, and refuses the history only when it admits none of the keys given by `--federation-key` for that hub.
+
 ## [2.3.0] - 2026-12-03
 
 Reads the exports and dumps of AGLedger Server 3.1.0. An embedded checkpoint and an announced issuer change appear only in a 3.1.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.
