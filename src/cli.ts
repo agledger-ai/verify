@@ -319,7 +319,9 @@ Usage:
     audit_vault.ndjson. A walk is every page from the first to the one whose
     nextCursor is null; save each page to its own file. The pages are put
     in walk order by what they hold (entry id on the bulk export, chain
-    position on the schema chain), whatever the files are named.
+    position on the schema chain; a page with no entry, as a held-back
+    retry can be, where its nextCursor resumes), whatever the files are
+    named.
 
 A walk is verified chain by chain, each chain as a per-record export of its
 entries would be, with the keys every page carries merged; bytes that differ
@@ -332,7 +334,11 @@ every chain of a query with a to bound, is held in part: its entries and
 links are verified and it reads VERIFIED, NOT ANCHORED at best. The schema
 chain is also held to the org id its entries sign and to the checkpoint key
 derived from it, and a whole walk to its first page's total and checkpoint.
-The verdict is the worst chain's. A walk that holds no entries is exit 2.
+Each page states when the Server read it (exportMetadata.exportDate): a
+batched entry served on a page without its inclusion proof reads as waiting
+for its batch head when written within 300 seconds before that page's read
+time, and fails BATCH_UNATTESTED when written earlier. The verdict is the
+worst chain's. A walk that holds no entries is exit 2.
 
 Options:
   --trust-anchor              SPKI digest of a vault key you hold or took out
@@ -456,9 +462,11 @@ Options:
                               not comparable with its reason and changes no
                               verdict. An export judges only anchors signed at
                               or before its anchorsJudgedThroughIat. An export
-                              walk judges through --as-of (a schema-chain walk
-                              through its checkpoint block when it applies
-                              one), judges a chain it holds in part only at
+                              walk judges through its latest page's read time
+                              less one second (a schema-chain walk through its
+                              checkpoint block when it applies one; --as-of
+                              for pages that state no read time), judges a
+                              chain it holds in part only at
                               the positions it holds (chain_held_in_part),
                               and reads acknowledgements from the platform-ops
                               chain when it holds that chain whole. The
@@ -472,16 +480,20 @@ Options:
                               signed after it are listed and not judged.
                               Without it, an anchor above a chain's last
                               entry is listed as not comparable. On an
-                              export walk: when its last page was read. A
-                              batched entry the walk carries with no
-                              inclusion proof, written within 300 seconds
-                              before it, reads as waiting for its batch head;
-                              without it every such entry fails
-                              BATCH_UNATTESTED, and the report lists them. A
-                              schema-chain walk dates its read from the
-                              pages' checkpoint blocks when it is not given.
-                              Dump directories and export walks: an
-                              /audit-export carries its own read time.
+                              export walk, each page is read at its own
+                              exportMetadata.exportDate, and --as-of is
+                              when the last page was read, for pages that
+                              state no read time (a Server before 4.0.0
+                              serves those). A batched entry with no
+                              inclusion proof on such a page, written within
+                              300 seconds before it, reads as waiting for its
+                              batch head; with neither, every such entry
+                              fails BATCH_UNATTESTED, and the report lists
+                              them. A schema-chain page that states no read
+                              time is dated by the pages' checkpoint blocks
+                              when --as-of is not given. Dump directories
+                              and export walks: an /audit-export carries its
+                              own read time.
   --checkpoints <file>        A page of GET /v1/audit-vault/checkpoints, or a
                               JSON array of its pages. Repeatable. Export
                               walks only. Each signed checkpoint filed under a
@@ -489,8 +501,9 @@ Options:
                               signature, key window) and held to the entry at
                               its position: a different payloadHash fails
                               CHECKPOINT_HASH_MISMATCH, and one signed before
-                              --as-of above the last entry of a chain the walk
-                              holds to its tip fails CHECKPOINT_ROW_MISSING. A
+                              the walk's read time above the last entry of a
+                              chain the walk holds to its tip fails
+                              CHECKPOINT_ROW_MISSING. A
                               walk verifies each chain through the last
                               position it holds; a checkpoint of that position
                               holds the chain's end there, and a chain held

@@ -10,6 +10,11 @@
  * - `schema-serverwide`: the Server-wide schema chain, which holds no entry;
  * - `verification-keys.json`: that install's /v1/verification-keys.
  *
+ * These pages were served before the Server stated a page's read time, so
+ * they carry no `exportMetadata.exportDate`: they exercise the path for pages
+ * that state none, dated by `--as-of`. The conformance corpus
+ * (`testdata/conformance/bulk`, `schema-chain`) holds walks that carry it.
+ *
  * Tests edit copies in a temporary directory, never the files.
  */
 import { spawnSync } from 'node:child_process';

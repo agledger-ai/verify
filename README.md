@@ -83,13 +83,17 @@ agledger-verify <target>... [--trust-anchor sha256:<hex>]...
   NDJSON (`?format=ndjson`), or a directory holding them and no
   `audit_vault.ndjson`. A walk is every page from the first to the one whose
   `nextCursor` is null; save each page to its own file. The pages are put in
-  walk order by what they hold, whatever the files are named. Verified with
+  walk order by what they hold (a page with no entry, as a held-back retry
+  can be, where its `nextCursor` resumes), whatever the files are named.
+  Verified with
   `verifyBulkExport` and `verifySchemaChainExport` from `@agledger/verify-core`.
 
 ```bash
 # Every page of the bulk export, one file each.
-agledger-verify bulk-walk/ --trust-anchor sha256:<hex> --as-of 2026-12-04T17:26:00Z
+agledger-verify bulk-walk/ --trust-anchor sha256:<hex>
 agledger-verify schema-page-1.json schema-page-2.json --trust-anchor sha256:<hex>
+# Pages from a Server before 4.0.0 state no read time: give when the last page was read.
+agledger-verify old-bulk-walk/ --trust-anchor sha256:<hex> --as-of 2026-12-04T17:26:00Z
 ```
 
 A walk is verified chain by chain. Each chain is verified as a per-record
@@ -116,17 +120,24 @@ verified and held to the entry at its position, and a chain held from position
 
 ```bash
 agledger-verify bulk-walk/ --checkpoints checkpoints.json \
-  --anchor-doc ./anchors --as-of 2026-12-04T17:26:00Z --trust-anchor sha256:<hex>
+  --anchor-doc ./anchors --trust-anchor sha256:<hex>
 ```
  The schema chain is also held to the
 org id its entries sign, to the checkpoint key derived from that org, and, on
 a whole walk, to its first page's total and checkpoint.
 
-Bulk pages state no read time. `--as-of` gives the time the last page was
-read: a batched entry the walk carries with no inclusion proof, written within
-300 seconds before it, reads as waiting for its batch head. Without it every
-such entry fails `BATCH_UNATTESTED`, and the report says so and names the flag.
-A schema-chain walk dates its read from its pages' checkpoint blocks.
+Each page states when the Server read it, `exportMetadata.exportDate` (on
+NDJSON, the metadata line's `exportDate`), taken after its entries and their
+batch proofs. A batched entry served on a page with no inclusion proof is
+judged against that page's own read time: written within 300 seconds before
+it, the entry reads as waiting for its batch head; written earlier, it fails
+`BATCH_UNATTESTED`. Pages from a Server before 4.0.0 state no read time:
+`--as-of` gives the time the last page was read, and dates only the pages
+that state none. With neither, every such entry fails `BATCH_UNATTESTED`, and
+the report says so and names the flag. A schema-chain page that states no
+read time is dated by its pages' checkpoint blocks when `--as-of` is not
+given. The report's `read time` line, and `readTime` in JSON (with
+`readTime.chains`), say which source dated the walk and each chain.
 `--anchor-doc` compares anchor documents with the chains a walk holds (see
 "The anchor bucket"). `--expected-entry-count` applies to a schema-chain walk;
 `--compliance-record` applies to `/audit-export` files. A walk that holds no
@@ -535,9 +546,8 @@ agledger-verify ./vault-dump-2026-12-04-093000 --anchor-doc ./anchors \
 # An export carries its own (checkpointEvidence.anchorsJudgedThroughIat).
 agledger-verify export.json --anchor-doc ./anchors --trust-anchor sha256:<hex>
 
-# An export walk carries none: give the time its last page was read.
-agledger-verify bulk-walk/ --anchor-doc ./anchors \
-  --as-of 2026-12-04T17:26:00Z --trust-anchor sha256:<hex>
+# An export walk: each page states its own (exportMetadata.exportDate).
+agledger-verify bulk-walk/ --anchor-doc ./anchors --trust-anchor sha256:<hex>
 ```
 
 Only the signed checkpoint inside a document is evidence. A document is
@@ -549,6 +559,9 @@ window (300 seconds of skew at each edge). It then reads:
 - **disagree**, exit `1`: `ANCHOR_CHAIN_CUT` when the position is above the
   last entry, `ANCHOR_CHAIN_REWRITTEN` when the entry there differs,
   `ANCHOR_FORK` when two documents sign different tips for one position.
+  Where more than one applies to a chain, the first failure reported is an
+  acknowledgement that does not verify, then a fork, then a cut or a
+  rewrite.
 - **accounted**: a disagreement an acknowledgement of lost history covers: a
   RESTORE_EPOCH entry on the platform-ops chain, written by
   `POST /v1/admin/vault/rewind/acknowledge` and signed after the anchor, whose
@@ -573,9 +586,12 @@ to compute (an Ed25519 key on a FIPS-locked host) is evidence neither way and
 reads exit `4` when nothing else fails. The bucket key each document was
 stored under is read from its path, and the document must name it. A plain
 sync copies the current version of each key: fetch every object version to
-see a fork.
+see a fork. Two copies of a bucket that hold one object key (a fork) are read
+with one `--anchor-doc` per bucket directory.
 
-On an export walk, `--as-of` is the read time, as on a dump. A schema-chain
+On an export walk, anchors are judged through the latest page's read time
+(`exportMetadata.exportDate`) less one second; `--as-of` dates the pages that
+state none, as on a dump. A schema-chain
 walk that applies its first page's checkpoint block judges through that
 block's `anchorsJudgedThroughIat` and reads the acknowledgements it lists. A
 chain the walk holds in part is judged only at the positions it holds: an
