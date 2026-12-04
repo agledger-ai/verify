@@ -12,7 +12,7 @@
  * compromised, and these fixtures prove the verifier interoperates with a
  * conforming producer that isn't Server code.
  */
-import { createPrivateKey, generateKeyPairSync, hash, sign as nodeSign } from 'node:crypto';
+import { createPrivateKey, generateKeyPairSync, hash, randomBytes, sign as nodeSign } from 'node:crypto';
 import { join } from 'node:path';
 import { encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 import type { Dump, SigningKeyDump } from '../src/types.js';
@@ -21,6 +21,26 @@ export interface KeyMaterial {
   privateKeyDerB64: string;
   publicKeyDerB64: string;
   keyId: string;
+  /** ES384 for a P-384 key; Ed25519 when absent. */
+  alg?: 'ES384';
+  /** Sign with 64 random bytes instead of the key: a forged half. */
+  opaque?: boolean;
+}
+
+/** An ECDSA P-384 key, the algorithm a Server on a FIPS host signs with. */
+export function generateEs384Key(): KeyMaterial {
+  const pair = generateKeyPairSync('ec', {
+    namedCurve: 'secp384r1',
+    privateKeyEncoding: { type: 'pkcs8', format: 'der' },
+    publicKeyEncoding: { type: 'spki', format: 'der' },
+  });
+  const publicKeyDerB64 = Buffer.from(pair.publicKey).toString('base64');
+  return {
+    privateKeyDerB64: Buffer.from(pair.privateKey).toString('base64'),
+    publicKeyDerB64,
+    keyId: hash('sha256', Buffer.from(publicKeyDerB64, 'base64'), 'hex').slice(0, 16),
+    alg: 'ES384',
+  };
 }
 
 export function generateKey(seedSuffix = ''): KeyMaterial {
@@ -117,25 +137,33 @@ function buildPayload(input: CoseSign1Input): Record<string, unknown> {
   };
 }
 
-function signEd25519Bytes(privateKeyDerB64: string, input: Uint8Array): Uint8Array {
+/** A signature over `input` under `key`, in the form its algorithm takes on COSE. */
+function signBytes(key: KeyMaterial, input: Uint8Array): Uint8Array {
+  if (key.opaque === true) return Uint8Array.from(randomBytes(64));
   const keyObj = createPrivateKey({
-    key: Buffer.from(privateKeyDerB64, 'base64'),
+    key: Buffer.from(key.privateKeyDerB64, 'base64'),
     format: 'der',
     type: 'pkcs8',
   });
-  return Uint8Array.from(nodeSign(null, input, keyObj));
+  return key.alg === 'ES384'
+    ? Uint8Array.from(nodeSign('sha384', input, { key: keyObj, dsaEncoding: 'ieee-p1363' }))
+    : Uint8Array.from(nodeSign(null, input, keyObj));
 }
+
+const coseAlgOf = (key: KeyMaterial): number => (key.alg === 'ES384' ? -35 : COSE_ALG_EDDSA);
 
 /** Build a tagged COSE_Sign1 envelope and return both bytes + sha256(envelope). */
 export function buildCoseSign1(
   input: CoseSign1Input,
   key: KeyMaterial,
 ): { bytes: Uint8Array; base64: string; payloadHash: string } {
-  const protectedBstr = cborEncode(buildProtectedHeader(input), rfc8949EncodeOptions);
+  const header = buildProtectedHeader(input);
+  header.set(1, coseAlgOf(key));
+  const protectedBstr = cborEncode(header, rfc8949EncodeOptions);
   const payloadBstr = cborEncode(buildPayload(input), rfc8949EncodeOptions);
   const sigStructure: unknown[] = ['Signature1', protectedBstr, new Uint8Array(0), payloadBstr];
   const toBeSigned = cborEncode(sigStructure, rfc8949EncodeOptions);
-  const signature = signEd25519Bytes(key.privateKeyDerB64, toBeSigned);
+  const signature = signBytes(key, toBeSigned);
   const coseSign1: unknown[] = [protectedBstr, new Map(), payloadBstr, signature];
   const innerBytes = cborEncode(coseSign1, rfc8949EncodeOptions);
   const bytes = new Uint8Array(1 + innerBytes.length);
@@ -404,12 +432,11 @@ export interface HappyDumpResult {
  * checkpoint, one with no checkpoint yet (matches a fresh org where the 6h
  * sweep hasn't fired).
  */
-export function buildHappyDump(): HappyDumpResult {
-  const key = generateKey();
+export function buildHappyDump(key: KeyMaterial = generateKey()): HappyDumpResult {
   const signingKey: SigningKeyDump = {
     key_id: key.keyId,
     public_key: key.publicKeyDerB64,
-    algorithm: 'Ed25519',
+    algorithm: key.alg ?? 'Ed25519',
     status: 'active',
     activated_at: new Date(2026, 0, 1).toISOString(),
     retired_at: null,
@@ -454,7 +481,7 @@ export function signingKeyDump(
   return {
     key_id: key.keyId,
     public_key: key.publicKeyDerB64,
-    algorithm: 'Ed25519',
+    algorithm: key.alg ?? 'Ed25519',
     status: window?.status ?? 'active',
     activated_at: window?.activatedAt ?? new Date(2026, 0, 1).toISOString(),
     retired_at: window?.retiredAt ?? null,
@@ -514,7 +541,7 @@ export function buildKeyStatement(
   const subjectMap: Record<string, unknown> = {
     kid: subject.keyId,
     spkiSha256: digestOf(subject),
-    alg: 'Ed25519',
+    alg: subject.alg ?? 'Ed25519',
     spki: Uint8Array.from(Buffer.from(subject.publicKeyDerB64, 'base64')),
     activatedAt: opts.activatedAt,
   };
@@ -530,13 +557,10 @@ export function buildKeyStatement(
   const payloadBstr = cborEncode(payload, rfc8949EncodeOptions);
   const statement = opts.signers.map((k) => {
     const protectedBstr = cborEncode(
-      new Map<number, unknown>([[1, COSE_ALG_EDDSA], [3, KEY_STATEMENT_CTY], [4, hexToBytes(k.keyId)]]),
+      new Map<number, unknown>([[1, coseAlgOf(k)], [3, KEY_STATEMENT_CTY], [4, hexToBytes(k.keyId)]]),
       rfc8949EncodeOptions,
     );
-    const signature = signEd25519Bytes(
-      k.privateKeyDerB64,
-      cborEncode(['Signature1', protectedBstr, new Uint8Array(0), payloadBstr], rfc8949EncodeOptions),
-    );
+    const signature = signBytes(k, cborEncode(['Signature1', protectedBstr, new Uint8Array(0), payloadBstr], rfc8949EncodeOptions));
     const inner = cborEncode([protectedBstr, new Map(), payloadBstr, signature], rfc8949EncodeOptions);
     return Buffer.concat([Buffer.from([COSE_SIGN1_TAG_PREFIX]), Buffer.from(inner)]).toString('base64');
   });
@@ -549,3 +573,31 @@ export function buildKeyStatement(
     created_at: `${opts.createdAt.slice(0, 23)}Z`,
   };
 }
+
+/**
+ * The same as a dump: an Ed25519 key handed over to an ES384 key, which signs
+ * every row; and the dump rewritten under an attacker's ES384 key, with a key
+ * row for it and a forged succession whose Ed25519 half is random bytes.
+ */
+export function es384Dump(forged: boolean) {
+  const k1 = generateKey();
+  const k2 = generateEs384Key();
+  const attacker = generateEs384Key();
+  const { dump } = buildHappyDump(forged ? attacker : k2);
+  dump.signingKeys = [
+    signingKeyDump(k1, { activatedAt: '2026-01-01T00:00:00.000Z', retiredAt: '2026-01-15T00:00:00.000Z', status: 'retired' }),
+    signingKeyDump(k2, { activatedAt: '2026-01-15T00:00:00.000Z' }),
+    ...(forged ? [signingKeyDump(attacker, { activatedAt: '2026-01-15T00:00:00.000Z' })] : []),
+  ];
+  dump.keyStatements = [
+    buildKeyStatement('genesis', k1, { signers: [k1], activatedAt: '2026-01-01T00:00:00.000000Z', createdAt: '2026-01-01T00:00:00.000000Z' }),
+    buildKeyStatement('succession', k2, { endorser: k1, signers: [k1, k2], activatedAt: '2026-01-15T00:00:00.000000Z', createdAt: '2026-01-15T00:00:00.000000Z' }),
+    buildKeyStatement('closure', k1, { endorser: k2, signers: [k2], activatedAt: '2026-01-01T00:00:00.000000Z', retiredAt: '2026-01-15T00:00:00.000000Z', createdAt: '2026-01-15T00:00:01.000000Z' }),
+  ];
+  if (forged) {
+    const forger = { ...k1, opaque: true };
+    dump.keyStatements.push(buildKeyStatement('succession', attacker, { endorser: forger, signers: [forger, attacker], activatedAt: '2026-01-15T00:00:00.000000Z', createdAt: '2026-01-15T00:00:02.000000Z' }));
+  }
+  return { dump, k1, k2 };
+}
+

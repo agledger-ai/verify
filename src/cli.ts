@@ -18,7 +18,9 @@
  *   3  NOT ANCHORED, a --trust-anchor was given and did not anchor the run
  *   4  COULD NOT VERIFY, the input was read, this host refused to compute
  *      some of its signatures under algorithms this build supports, and it
- *      would be valid had those checks verified; no entry was refuted
+ *      would be valid had those checks verified (under a pin this host
+ *      computes, a key is trusted only through signatures this host
+ *      computed); no entry was refuted
  *
  * Collapsing those into a single nonzero code is what made an oversized vault
  * look like a tamper alarm. A gate wired to "nonzero means the chain is broken"
@@ -445,10 +447,16 @@ Exit codes:
      Ed25519 signature on a host whose OpenSSL FIPS provider is active, or an
      ML-DSA signature on a Node.js build without ML-DSA. Findings that follow
      from those checks (a closure or an entry the walk could not reach past
-     them) are listed and marked so. Nothing was found wrong and nothing was
-     verified: re-run on a host whose runtime computes the algorithm. Anything
-     else failing is 1, and so is a check under a key of a type this verifier
-     cannot compute, which the input alone asserts.
+     them) are listed and marked so. Under a --trust-anchor this host
+     computes, a key is trusted only through signatures this host computed,
+     and only signatures over data are assumed. With no such pin (none, or
+     only one of an algorithm this host refused) the key statements this host
+     could not check are assumed too, so a forgery reads the same: pin the
+     Server's current key of an algorithm this host computes (confirm it with
+     the operator), or run on a host whose runtime computes the algorithm.
+     Nothing was verified either way. Anything else failing is 1, and so is a
+     check under a key of a type this verifier cannot compute, which the
+     input alone asserts.
 
 Codes 1, 2 and 4 mean different things. Treat only 1 as evidence of tampering.
 `;
@@ -648,12 +656,16 @@ const FROM_STALE_PIN = 'follows from the old pin, as the headline says; not evid
 /** What an unverifiable report says beside the findings that follow from the checks this host refused. */
 const FROM_REFUSED = 'follows from the checks this host could not compute, as the headline says; not evidence of tampering';
 
+/** The same, where no pin this host computes was given and the key statements this host could not check were assumed. */
+const ON_UNCHECKED_STATEMENTS = 'rests on key statements this host could not check, as the headline says';
+
 const UNSUPPORTED = 'CHAIN_UNSUPPORTED_ALGORITHM';
 
 /** The mark a report puts beside a finding that is not one on its own, or null. */
-function consequenceMark(verdict: Verdict, keyTrust: KeyTrustReport, valid: boolean): string | null {
+function consequenceMark(verdict: Verdict, keyTrust: KeyTrustReport, valid: boolean, uncomputable: Uncomputable): string | null {
   if (pinPredatesUpgrade(verdict, keyTrust, valid)) return FROM_STALE_PIN;
-  return verdict === 'unverifiable' ? FROM_REFUSED : null;
+  if (verdict !== 'unverifiable') return null;
+  return uncomputable.assumed === 'data-and-key-statements' ? ON_UNCHECKED_STATEMENTS : FROM_REFUSED;
 }
 
 /** Prose wrapped to the report's width, each line indented. */
@@ -698,7 +710,7 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
   if (verdict === 'unverifiable') {
     return [
       `[COULD NOT VERIFY] AGLedger offline verification (${kind})`,
-      ...wrapped(`${unverifiableDetail(uncomputable)} Each failure is listed below; the could-not-compute ones read CHAIN_UNSUPPORTED_ALGORITHM, and any other is marked as following from them.`, '  '),
+      ...wrapped(`${unverifiableDetail(uncomputable)} Each failure is listed below; the could-not-compute ones read CHAIN_UNSUPPORTED_ALGORITHM, and any other is marked as ${uncomputable.assumed === 'data-and-key-statements' ? 'resting on key statements this host could not check' : 'following from them'}.`, '  '),
     ];
   }
   if (pinPredatesUpgrade(verdict, keyTrust, valid)) {
@@ -795,7 +807,7 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   const lines: string[] = [];
   lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.uncomputable, report.vault.unsealedKeys.length));
   const stale = pinPredatesUpgrade(report.verdict, report.keyTrust, report.ok);
-  const mark = consequenceMark(report.verdict, report.keyTrust, report.ok);
+  const mark = consequenceMark(report.verdict, report.keyTrust, report.ok, report.uncomputable);
   const fromStalePin = (count: number) => (stale && count > 0 ? ` (each ${FROM_STALE_PIN})` : '');
   const listMark = stale ? null : mark;
   if (report.brokenAt !== null) {
@@ -893,7 +905,7 @@ export function formatExportReportText(
   // from the same Server alike. Only the walk from a pin says a key is trusted,
   // so that is what the report states beside the provenance counters.
   lines.push('  key anchoring');
-  const mark = consequenceMark(result.verdict, result.keyTrust, result.valid);
+  const mark = consequenceMark(result.verdict, result.keyTrust, result.valid, result.uncomputable);
   lines.push(...keyTrustLines(result.keyTrust, '    ', mark));
   lines.push(
     `  agent signatures  : ${agentSignatureSummary(result.agentSignatures, result.optionalChecks.agent_signature, options.agentKeysSupplied ?? false, 0, !result.valid)}`,

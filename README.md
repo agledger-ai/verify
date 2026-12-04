@@ -118,7 +118,7 @@ produced a result.
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
 | `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included). |
 | `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. |
-| `4` | Could NOT verify. The input was read, this host refused to compute some of its signatures under algorithms this verifier supports, and it would be valid if the checks this host refused had verified; no entry was refuted (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
+| `4` | Could NOT verify. The input was read, this host refused to compute some of its signatures under algorithms this verifier supports, and it would be valid if the checks this host refused had verified; no entry was refuted. Under a pin this host computes, a key is trusted only through signatures this host computed (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
 `3` is neither: the run found no failure, but you asked for a pin and it did not
@@ -288,39 +288,56 @@ failed signature: it was never checked.
 
 When this host refused signature checks under an algorithm this verifier
 supports, the verifier runs the same input again with the same options, as
-though exactly those checks had verified. If that run passes, the run is
-unverifiable:
+though those checks had verified. If that run passes, the run is
+unverifiable: the headline is `[COULD NOT VERIFY]`, the JSON `verdict` is
+`"unverifiable"` with `ok` (or `valid` for an export) `false`, and the exit
+code is `4`. Every failure is still listed, and `uncomputable` gives the count
+(key statements included), the algorithms with their cause, `consequences`
+(the codes of the other findings), and `assumed`, which says what that second
+run took as verified:
 
-- text: the headline is `[COULD NOT VERIFY]`, followed by how many signature
-  checks could not be computed and under which algorithms, that nothing was
-  found wrong and nothing was verified, that this is not evidence of tampering
-  and not a pass, and what to do (re-run on a host whose runtime computes the
-  algorithm). Each failure is still listed, and any finding that follows from
-  the refused checks is marked as such;
-- JSON: `verdict` is `"unverifiable"`, `ok` (or `valid` for an export) is
-  `false`, and `uncomputable` gives the count (key statements included), the
-  algorithms with their cause, and `consequences`, the codes of the findings
-  that follow from the refused checks;
-- exit code `4`.
+- **`"data"`: a `--trust-anchor` this host computes was given** (it names a
+  key in the input whose algorithm this host computes). Under a pin this host
+  computes, a key is trusted only through signatures this host computed: the
+  second run assumes only the refused signatures over data (entries, batch
+  heads, checkpoints, receipts, agent signatures, peer messages, history
+  seals), never a key statement. The text says that nothing was found wrong,
+  that only signatures over data were left unchecked, that this is not
+  evidence of tampering and not a pass, and to re-run on a host whose runtime
+  computes the algorithm. Entries re-signed under another key, with a forged
+  succession whose Ed25519 half this host cannot check, read `[FAIL]`, exit
+  `1`.
+- **`"data-and-key-statements"`: no such pin** (none given, or only pins of an
+  algorithm this host refused, such as the Ed25519 pin from before a move to
+  ES384 on a FIPS-locked host). This host cannot establish any key itself, so
+  the second run assumes the key statements it could not check too, and the
+  result reads the same for an input and a forgery of it. The text says only
+  that nothing was verified and that this is not a pass, names the pin given
+  and its algorithm (`uncomputable.anchorAlgorithms`) or that none was given,
+  marks the other findings as resting on key statements this host could not
+  check, and names the two ways out: pin the Server's current key of an
+  algorithm this host computes (confirm it with the Server's operator), or run
+  the verification on a host whose runtime computes the algorithm.
 
-This holds under any pin. A Server that moved from Ed25519 to ES384 keeps its
-Ed25519 history; on a FIPS-locked host that history reads `[COULD NOT VERIFY]`
-with no pin, with the ES384 pin, with both, and with the Ed25519 pin alone, the
-one an installer from before the move printed. Under that pin the key
-statements the Ed25519 key signed cannot be checked, so the walk does not reach
-the ES384 key, and the closures and entries past it read `KEY_CLOSURE_INVALID`
-or `CHAIN_SIGNING_KEY_UNANCHORED`: those are listed and marked as following
-from the refused checks. On a host that computes Ed25519 the same input reads
-`[PASS]`. The dump and the export are portable and the verification is
-offline: copy them to a host without the restriction and run again there.
+A Server that moved from Ed25519 to ES384 keeps its Ed25519 history. On a
+FIPS-locked host that history reads `[COULD NOT VERIFY]` with no pin, with the
+Ed25519 pin alone and with both pins; under the ES384 pin alone it reads
+`[FAIL]`, exit `1`, because the Ed25519 key is reached only through the
+Ed25519 half of the succession, which this host cannot check. On a host that
+computes Ed25519 the same input reads `[PASS]` under each pin. The dump and the
+export are portable and the verification is offline: copy them to a host
+without the restriction and run again there.
 
-Nothing else is assumed in that second run. A hash mismatch, a signature that
+Nothing else is assumed in the second run. A hash mismatch, a signature that
 was checked and did not verify, a count that does not hold, a read-log break,
 or a check under a key of a type this verifier cannot compute (an unrecognized
 key type, or ES512 or ES256K, which the input alone asserts) still fails, and
-makes the run `[FAIL]`, exit `1`. A failed run names as "broken at" the first
-failure that is not a check this host could not compute, and sums those up on
-their own line.
+makes the run `[FAIL]`, exit `1`. Checks that need no computation run before
+the host is asked whether it computes the algorithm, so they read the same on
+every host: a signature of the wrong length is `CHAIN_SIGNATURE_INVALID`, and
+an all-zero one is the unsigned sentinel. A failed run names as "broken at"
+the first failure that is not a check this host could not compute, and sums
+those up on their own line.
 
 The verdict is reserved for a refusal the verifier establishes on this host
 itself: it tests each algorithm it supports against a known answer, and

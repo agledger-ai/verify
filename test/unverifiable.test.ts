@@ -49,7 +49,7 @@ describe('a dump on a host that cannot compute Ed25519', () => {
     expect(report.verdict).toBe('unverifiable');
     const total = report.vault.failureCount + report.orgAdminReads.failureCount;
     expect(report.vault.failureCodes).toEqual(['CHAIN_UNSUPPORTED_ALGORITHM']);
-    expect(report.uncomputable).toEqual({ count: total, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }], consequences: [] });
+    expect(report.uncomputable).toEqual({ count: total, algorithms: [{ algorithm: 'Ed25519', cause: 'host' }], consequences: [], assumed: 'data-and-key-statements', anchorAlgorithms: [] });
   });
 
   it('pinned on its own key, is unverifiable too', () => {
@@ -107,7 +107,12 @@ describe('an /audit-export on a host that cannot compute Ed25519', () => {
     const text = runCli([SEALED_EXPORT]);
     expect(text.exitCode).toBe(EXIT_UNVERIFIABLE);
     expect(text.stdout).toMatch(/^\[COULD NOT VERIFY\] AGLedger offline verification \(audit-export\)/);
-    expect(flat(text.stdout)).toContain('Nothing was found wrong and nothing was verified');
+    // Unpinned: the key statements this host could not check were assumed, so
+    // the headline claims nothing about what was found, and names the ways out.
+    expect(flat(text.stdout)).toContain('No trust anchor this host can use was given');
+    expect(flat(text.stdout)).toContain('Nothing was verified: the record is neither verified nor refuted, and this is not a pass.');
+    expect(flat(text.stdout)).toContain("pin the Server's current key of an algorithm this host computes (confirm it with the Server's operator), or re-run the verification on a host whose runtime computes Ed25519");
+    expect(flat(text.stdout)).not.toMatch(/Nothing was found wrong|with them verified, nothing fails/);
     expect(text.stdout).toMatch(/broken at pos \d+: \[CHAIN_UNSUPPORTED_ALGORITHM\]/);
     const json = JSON.parse(runCli([SEALED_EXPORT, '-f', 'json']).stdout) as { verdict: string; valid: boolean; uncomputable: { count: number } };
     expect(json.verdict).toBe('unverifiable');

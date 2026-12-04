@@ -24,9 +24,9 @@ vi.mock('@agledger/verify-core', async () => {
   const actual = await vi.importActual<typeof import('@agledger/verify-core')>('@agledger/verify-core');
   return {
     ...actual,
-    verifyAsIfHostComputed: <T>(run: () => T): T => {
+    verifyAsIfHostComputed: <T>(run: () => T, options?: { statements: boolean }): T => {
       reruns.count++;
-      return actual.verifyAsIfHostComputed(run);
+      return actual.verifyAsIfHostComputed(run, options);
     },
   };
 });
@@ -133,6 +133,29 @@ describe('on a host that computes every algorithm this verifier supports', () =>
     altered.vaultEntries[1]!.payload_hash = 'cc'.repeat(32);
     expect(verifyDump(altered).verdict).toBe('failed');
     expect(verifyDump(altered, { trustAnchors: [pinOf(key)] }).verdict).toBe('failed');
+    expect(reruns.count).toBe(0);
+  });
+});
+
+describe('on a host that computes every algorithm, forgeries of a Server that moved to ES384', () => {
+  const FORGED = join(import.meta.dirname, 'fixtures', 'es384-forgeries');
+  const PINS = JSON.parse(readFileSync(join(FORGED, 'pins.json'), 'utf8')) as { es384: string; ed25519: string; rows: Record<string, string> };
+
+  it('read failed under every pin, the genuine record and dump read trusted, and no rerun starts', async () => {
+    const { es384Dump } = await import('./fixtures.js');
+    reruns.count = 0;
+    expect(runCli([join(FORGED, 'genuine.json'), '--trust-anchor', PINS.es384]).exitCode).toBe(0);
+    for (const file of Object.keys(PINS.rows)) {
+      for (const anchors of [[PINS.es384], [PINS.ed25519, PINS.es384], [PINS.ed25519]]) {
+        expect(runCli([join(FORGED, file), ...anchors.flatMap((a) => ['--trust-anchor', a])]).exitCode).toBe(1);
+      }
+    }
+    const genuine = es384Dump(false);
+    expect(verifyDump(genuine.dump, { trustAnchors: [pinOf(genuine.k2)] }).verdict).toBe('trusted');
+    const forged = es384Dump(true);
+    for (const anchors of [[pinOf(forged.k2)], [pinOf(forged.k1), pinOf(forged.k2)], [pinOf(forged.k1)]]) {
+      expect(verifyDump(forged.dump, { trustAnchors: anchors }).verdict).toBe('failed');
+    }
     expect(reruns.count).toBe(0);
   });
 });

@@ -87,6 +87,8 @@ import {
   uncomputableAlgorithms,
   unverifiableVerdict,
   verifyAsIfHostComputed,
+  hasComputableAnchor,
+  anchorAlgorithms,
   verdictOf,
   verifyChain,
   verifyCoseSign1,
@@ -238,6 +240,8 @@ export interface DumpKeyTrust {
    * seals are judged against it: with none, no entry is held to a seal.
    */
   trust?: KeyTrust | null;
+  /** The `trustAnchors` the walk ran from; empty when none were given. */
+  anchors?: readonly string[];
 }
 
 /**
@@ -316,7 +320,7 @@ export function walkDumpKeys(
     ...signingKeys.map((k) => ({ activatedAt: k.activated_at ?? null })),
     ...signed,
   ]);
-  return { registry, report: reportKeyTrust(registry, trust, null), signingSince, trust };
+  return { registry, report: reportKeyTrust(registry, trust, null), signingSince, trust, anchors };
 }
 
 function buildVaultKeyRegistry(keys: readonly SigningKeyDump[]): KeyRegistry {
@@ -1429,7 +1433,7 @@ export function assembleReport(
   keys: DumpKeyTrust,
   passesUnpinned?: () => boolean,
   passesPinnedOn?: (trustAnchors: string[]) => boolean,
-  passesIfComputed?: () => boolean,
+  passesIfComputed?: (statements: boolean) => boolean,
 ): VerifyReport {
   // Under a walk every key a vault signature verifies against is anchored, so
   // the signed entries are the anchored signatures; with none, the pin proves
@@ -1454,10 +1458,15 @@ export function assembleReport(
   // vouches for: such a report is never `trusted`. A key lands in
   // `unsealedKeys` through an entry or a checkpoint it signed. A rerun inside
   // verifyAsIfHostComputed reads only `ok`, so it takes no verdict of its own.
+  //
+  // Under a pin this host computes, a key is trusted only through signatures
+  // this host computed: that rerun assumes no key statement.
+  const anchorKeys = [...keys.registry.values()].map((k) => k.spkiBase64);
+  const computableAnchor = (): boolean => hasComputableAnchor(keys.anchors ?? [], anchorKeys);
   const verdict: Verdict = isVerifyingAsIfHostComputed()
     ? (failed ? 'failed' : 'unanchored')
     : unverifiableVerdict(
-      { valid: !failed, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: passesIfComputed ?? (() => false) },
+      { valid: !failed, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => passesIfComputed?.(!computableAnchor()) ?? false },
       () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
     );
   const findingAsFailure = (f: KeyTrustReport['findings'][number]): Failure => ({
@@ -1482,6 +1491,11 @@ export function assembleReport(
       count: uncomputableCount,
       algorithms,
       consequences: verdict === 'unverifiable' ? [...new Set(failureCodes.filter((c) => c !== 'CHAIN_UNSUPPORTED_ALGORITHM'))] : [],
+      ...(verdict === 'unverifiable'
+        ? computableAnchor()
+          ? { assumed: 'data' as const }
+          : { assumed: 'data-and-key-statements' as const, anchorAlgorithms: anchorAlgorithms(keys.anchors ?? [], anchorKeys) }
+        : {}),
     },
     keyTrust,
     vault,
@@ -1515,7 +1529,7 @@ export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyR
     keys,
     () => verifyDump(dump, withoutPin(options)).ok,
     (trustAnchors) => verifyDump(dump, { ...options, trustAnchors }).ok,
-    () => verifyAsIfHostComputed(() => verifyDump(dump, options).ok),
+    (statements) => verifyAsIfHostComputed(() => verifyDump(dump, options).ok, { statements }),
   );
 }
 

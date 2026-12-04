@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { decode as cborDecode, encode as cborEncode, rfc8949EncodeOptions } from 'cborg';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,17 +39,17 @@ vi.mock('@agledger/verify-core', async () => {
   const actual = await vi.importActual<typeof import('@agledger/verify-core')>('@agledger/verify-core');
   return {
     ...actual,
-    verifyAsIfHostComputed: <T>(run: () => T): T => {
+    verifyAsIfHostComputed: <T>(run: () => T, options?: { statements: boolean }): T => {
       reruns.count++;
-      return actual.verifyAsIfHostComputed(run);
+      return actual.verifyAsIfHostComputed(run, options);
     },
   };
 });
 
-const { generateKeyPairSync } = await import('node:crypto');
+const { createHash, generateKeyPairSync } = await import('node:crypto');
 const { runCli, formatDumpReportText, EXIT_UNVERIFIABLE, EXIT_VERIFICATION_FAILED } = await import('../src/cli.js');
 const { verifyDump } = await import('../src/dump-verifier.js');
-const { buildHappyDump, buildKeyStatement, generateKey, pinOf, signingKeyDump } = await import('./fixtures.js');
+const { buildHappyDump, buildKeyStatement, es384Dump, generateKey, pinOf, signingKeyDump } = await import('./fixtures.js');
 type VerifyReport = import('../src/types.js').VerifyReport;
 
 // A Server that moved from Ed25519 to ES384: its Ed25519 history (with the
@@ -69,10 +70,13 @@ describe('an export from a Server that moved from Ed25519 to ES384', () => {
     const file = join(DIR, name);
     // The ES384 entries verify on this host: with a pin that reaches the
     // ES384 key they pass as they would anywhere.
+    // Under the ES384 pin alone, one this host computes, the Ed25519 history
+    // is reached only through the Ed25519 half of the succession, which that
+    // rerun does not assume: it reads failed.
     const es384Entries = name === 'es384-entries.json';
     for (const [label, anchors, verdict, code] of [
       ['no pin', [], es384Entries ? 'unanchored' : 'unverifiable', es384Entries ? 0 : EXIT_UNVERIFIABLE],
-      ['the ES384 pin', [pins.es384], es384Entries ? 'trusted' : 'unverifiable', es384Entries ? 0 : EXIT_UNVERIFIABLE],
+      ['the ES384 pin', [pins.es384], es384Entries ? 'trusted' : 'failed', es384Entries ? 0 : EXIT_VERIFICATION_FAILED],
       ['the Ed25519 pin alone', [pins.ed25519], 'unverifiable', EXIT_UNVERIFIABLE],
       ['both pins', [pins.ed25519, pins.es384], es384Entries ? 'trusted' : 'unverifiable', es384Entries ? 0 : EXIT_UNVERIFIABLE],
     ] as const) {
@@ -87,8 +91,15 @@ describe('an export from a Server that moved from Ed25519 to ES384', () => {
       const text = runCli([file, ...pinArgs([pins.ed25519])]);
       expect(text.exitCode).toBe(EXIT_UNVERIFIABLE);
       expect(text.stdout).toMatch(/^\[COULD NOT VERIFY\]/);
-      expect(flat(text.stdout)).toMatch(/The other findings listed \(.*KEY_CLOSURE_INVALID.*\) follow from those checks: with them verified, nothing fails\./);
-      expect(text.stdout).toMatch(/findings {4}: \d+ \(each follows from the checks this host could not compute, as the headline says; not evidence of tampering\)/);
+      // The Ed25519 pin is not one this host can use: every key statement was
+      // assumed, so the text says only what is true and names the ways out.
+      expect(flat(text.stdout)).toContain('The trust anchor given is an Ed25519 key, which this host cannot use');
+      expect(flat(text.stdout)).toMatch(/The other findings listed \(.*KEY_CLOSURE_INVALID.*\) rest on key statements this host could not check\./);
+      expect(flat(text.stdout)).toContain("pin the Server's current key of an algorithm this host computes (confirm it with the Server's operator), or re-run the verification on a host whose runtime computes Ed25519");
+      expect(flat(text.stdout)).not.toMatch(/Nothing was found wrong|with them verified, nothing fails/);
+      expect(text.stdout).toMatch(/findings {4}: \d+ \(each rests on key statements this host could not check, as the headline says\)/);
+      const json = JSON.parse(runCli([file, ...pinArgs([pins.ed25519]), '-f', 'json']).stdout) as { uncomputable: { assumed: string; anchorAlgorithms: string[] } };
+      expect(json.uncomputable).toMatchObject({ assumed: 'data-and-key-statements', anchorAlgorithms: ['Ed25519'] });
       expect(text.stdout).not.toContain('[FAIL]');
     });
 
@@ -166,4 +177,91 @@ describe('a dump whose key statements this host cannot compute', () => {
     expect(line).toMatch(/^ {2}broken at: \[CHAIN_HASH_MISMATCH\] Record \S+ pos \d+: /);
     expect(line?.match(/ pos \d+: /g)).toHaveLength(1);
   });
+});
+
+// A Server that moved from Ed25519 to ES384 and writes under ES384 (the
+// genuine record), and what database access alone makes of it: entries
+// re-signed under an attacker's own ES384 key, most with a forged succession
+// whose Ed25519 endorsement is 64 random bytes.
+const FORGED = join(import.meta.dirname, 'fixtures', 'es384-forgeries');
+const FORGED_PINS = JSON.parse(readFileSync(join(FORGED, 'pins.json'), 'utf8')) as { es384: string; ed25519: string; attacker: string; rows: Record<string, string> };
+
+describe('forgeries under a trust anchor this host computes', () => {
+  it('the genuine record reads PASS, exit 0, under the ES384 pin and both pins', () => {
+    for (const anchors of [[FORGED_PINS.es384], [FORGED_PINS.ed25519, FORGED_PINS.es384]]) {
+      expect(runCli([join(FORGED, 'genuine.json'), ...pinArgs(anchors)]).exitCode).toBe(0);
+    }
+  });
+
+  for (const [file, label] of Object.entries(FORGED_PINS.rows)) {
+    it(`${label}: FAIL, exit 1, under the ES384 pin and both pins, naming a failure that is not a could-not-compute`, () => {
+      for (const anchors of [[FORGED_PINS.es384], [FORGED_PINS.ed25519, FORGED_PINS.es384]]) {
+        const json = runCli([join(FORGED, file), ...pinArgs(anchors), '-f', 'json']);
+        expect(json.exitCode).toBe(EXIT_VERIFICATION_FAILED);
+        const r = JSON.parse(json.stdout) as { verdict: string; brokenAt: { code: string } };
+        expect(r.verdict).toBe('failed');
+        expect(r.brokenAt.code).not.toBe('CHAIN_UNSUPPORTED_ALGORITHM');
+        const text = runCli([join(FORGED, file), ...pinArgs(anchors)]);
+        expect(text.stdout).toMatch(/^\[FAIL\]/);
+        expect(text.stdout).not.toContain('not evidence of tampering');
+      }
+    });
+  }
+});
+
+describe('a dump from a Server that moved to ES384, on a host that refuses Ed25519', () => {
+  it('the genuine dump passes under the ES384 pin and both pins', () => {
+    const { dump, k1, k2 } = es384Dump(false);
+    expect(verifyDump(dump, { trustAnchors: [pinOf(k2)] }).verdict).toBe('trusted');
+    expect(verifyDump(dump, { trustAnchors: [pinOf(k1), pinOf(k2)] }).verdict).toBe('trusted');
+  });
+
+  it('with a forged key row and statements, is failed under the ES384 pin and both pins', () => {
+    const { dump, k1, k2 } = es384Dump(true);
+    for (const anchors of [[pinOf(k2)], [pinOf(k1), pinOf(k2)]]) {
+      const before = reruns.count;
+      const report = verifyDump(dump, { trustAnchors: anchors });
+      expect(report.verdict).toBe('failed');
+      expect(report.brokenAt?.code).toBe('CHAIN_SIGNING_KEY_UNANCHORED');
+      expect(reruns.count).toBeLessThanOrEqual(before + 1);
+    }
+  });
+
+  it('with the Ed25519 pin alone, which this host cannot use, the genuine dump reads COULD NOT VERIFY with every key statement assumed, and says so', () => {
+    const { dump, k1 } = es384Dump(false);
+    const report = verifyDump(dump, { trustAnchors: [pinOf(k1)] });
+    expect(report.verdict).toBe('unverifiable');
+    expect(report.uncomputable).toMatchObject({ assumed: 'data-and-key-statements', anchorAlgorithms: ['Ed25519'] });
+    const text = flat(formatDumpReportText(report));
+    expect(text).toContain('The trust anchor given is an Ed25519 key, which this host cannot use');
+    expect(text).toContain("pin the Server's current key of an algorithm this host computes (confirm it with the Server's operator), or re-run the verification on a host whose runtime computes Ed25519");
+    expect(text).not.toMatch(/Nothing was found wrong|with them verified, nothing fails/);
+  });
+});
+
+/** The Ed25519 history with its last entry's signature replaced and its hash recomputed. */
+function lastSignedWith(signature: Uint8Array): string {
+  const exp = JSON.parse(readFileSync(join(DIR, 'ed25519-history.json'), 'utf8')) as { entries: Array<{ integrity: { coseSign1: string; payloadHash: string } }> };
+  const e = exp.entries.at(-1)!;
+  const [prot, unprot, payload] = cborDecode(Buffer.from(e.integrity.coseSign1, 'base64').subarray(1), { useMaps: true }) as [Uint8Array, unknown, Uint8Array];
+  const envelope = Buffer.concat([Buffer.from([0xd2]), Buffer.from(cborEncode([prot, unprot, payload, signature], rfc8949EncodeOptions))]);
+  e.integrity.coseSign1 = envelope.toString('base64');
+  e.integrity.payloadHash = createHash('sha256').update(envelope).digest('hex');
+  return write(exp);
+}
+
+describe('checks that need no computation read the same on a host that refuses Ed25519', () => {
+  it('an all-zero signature is FAIL, exit 1, broken at that entry with a named failure', () => {
+    const r = runCli([lastSignedWith(new Uint8Array(64))]);
+    expect(r.exitCode).toBe(EXIT_VERIFICATION_FAILED);
+    expect(r.stdout).toMatch(/broken at pos 3: \[CHAIN_SIGNATURE_INVALID\]/);
+  });
+
+  for (const length of [0, 10, 63, 65, 200]) {
+    it(`a ${length}-byte signature is FAIL, exit 1, CHAIN_SIGNATURE_INVALID`, () => {
+      const r = runCli([lastSignedWith(new Uint8Array(length).fill(7)), '-f', 'json']);
+      expect(r.exitCode).toBe(EXIT_VERIFICATION_FAILED);
+      expect((JSON.parse(r.stdout) as { brokenAt: { code: string } }).brokenAt.code).toBe('CHAIN_SIGNATURE_INVALID');
+    });
+  }
 });
