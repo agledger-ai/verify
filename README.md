@@ -112,7 +112,7 @@ produced a result.
 | `0` | Verified. No failures. The verdict says whether the keys were anchored: `trusted` with a `--trust-anchor`, `unanchored` without one. |
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
 | `2` | Could NOT verify. The input was missing, unreadable, or malformed (a mistyped pin included); no verdict was reached. |
-| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. The JSON `verdict` is `unanchored`. |
+| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"). The JSON `verdict` is `unanchored`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
 `3` is neither: the run found no failure, but you asked for a pin and it did not
@@ -268,6 +268,62 @@ An `/audit-export` file reads the same way (`verdict` beside verify-core's
 result in JSON). The flags apply to it too, and its statements come from
 `exportMetadata.signingKeyStatements` plus any `statements` on keys passed
 with `--keys`.
+
+### History seal
+
+A Server that moves to ML-DSA keeps the records its Ed25519, ES256 or ES384
+keys signed. When it retires such a key from a process that signs with ML-DSA,
+it writes one history seal: an ML-DSA signature over an RFC 9162 Merkle root
+with one leaf per chain, each leaf that chain's tip at the retirement (chain
+key, tip position, tip entry hash). The retirement waits out every write under
+the retired key first, and the closure that retires the key and the seal name
+each other. A dump carries the seals in two files, read when present:
+
+| File | One line per |
+| --- | --- |
+| `vault_history_seals.ndjson` | seal: `id`, `retired_key_id`, `signing_key_id`, `tree_size`, `root_hash`, `cose_sign1`, `created_at` |
+| `vault_history_seal_leaves.ndjson` | chain in the dump, per seal: `seal_id`, `leaf_index`, `chain_key`, `chain_position`, `entry_hash`, `audit_path` |
+
+A leaf's `chain_key` is the record id for a record chain, the uuid the Server
+derives for a schema chain (the one its checkpoints are filed under), and
+`00000000-0000-0000-0000-000000000000` for the platform-ops chain.
+
+With a `--trust-anchor` that reaches an ML-DSA key, every entry and vault
+checkpoint a classical key signed is held to the seal that covers that key:
+
+- the seal verifies under an anchored ML-DSA key inside that key's window, and
+  it and the closure name each other (`HISTORY_SEAL_INVALID` otherwise);
+- the chain's leaf reaches the signed root, and the entry the dump holds at the
+  sealed position is the one the leaf names (`HISTORY_SEAL_INVALID`);
+- the row sits at or below the sealed position (`HISTORY_SEAL_EXCEEDED`);
+- the seal has a leaf for the chain (`HISTORY_SEAL_MISSING_CHAIN`).
+
+The ML-DSA-signed root, through the hash chain below each sealed tip, is then
+what vouches for those rows, so a chain rewritten and re-signed under the
+classical key no longer matches its leaf. The seal that covers a key is its
+own; a key retired before any seal was written is held to the first seal
+written after its retirement, since every seal covers every chain's tip. The
+report's `history seal` line counts the sealed and unsealed entries and the
+seals (`vault.sealedEntries`, `vault.unsealedEntries`,
+`vault.historySealCount` in JSON).
+
+**Unsealed keys.** A classical key no seal covers (it still signs between the
+succession and its retirement, or the dump carries no seal for it) leaves its
+entries valid, resting on their classical signatures alone. Such a dump reads
+`VERIFIED, NOT ANCHORED` (JSON `verdict` `unanchored`, exit code `3`), never
+trusted, and the report names each key with what seals it
+(`vault.unsealedKeys`): retire the key on the Server and take the dump again.
+
+**Which key to pin.** An ML-DSA key is reached only through an ML-DSA
+signature. Pin the newest ML-DSA vault key: from it the walk reaches every
+key before it, through each succession's ML-DSA half. A walk pinned to a
+classical key stops there, holds nothing to a seal, reads the entries under
+later ML-DSA keys as unanchored, and says in a note under `key anchoring`
+which key to pin.
+
+A Server that signs with ES384 throughout (a FIPS host) writes no seal, and a
+run with no `--trust-anchor`, or one whose walk reaches no ML-DSA key, is held
+to none.
 
 ### Vault size
 
@@ -463,13 +519,16 @@ caller need not add a second dependency.
   (`CHAIN_ACTOR_ATTRIBUTION_MISMATCH`: the `actor_key_id`, `actor_role` and
   `actor_owner_id` a report displays against the actor claim the entry signed),
   temporal key-validity (`CHAIN_KEY_EXPIRED`, against the signed window once
-  anchored), key anchoring (`CHAIN_SIGNING_KEY_UNANCHORED`), and the agent signatures
+  anchored), key anchoring (`CHAIN_SIGNING_KEY_UNANCHORED`), the history seal
+  over what Ed25519, ES256 and ES384 keys signed (`HISTORY_SEAL_*`, see
+  "History seal"), and the agent signatures
   (`CHAIN_AGENT_SIGNATURE_INVALID`) under the cert keys the dump signs or
   `--agent-keys` supplies.
 - **Key statements**: walked from the `--trust-anchor` pins in write order;
   see "Anchoring keys".
 - **Vault checkpoints**: the anchor row matches the live entry at its position
-  and its signature verifies under an anchored key. A checkpoint without a
+  and its signature verifies under an anchored key. One a classical key signed
+  sits at or below the position the history seal covering that key names. A checkpoint without a
   matching `audit_vault` row is evidence that chain entries were removed out of
   band (`CHECKPOINT_ROW_MISSING`). The claim signed inside the envelope must say
   what the row says (position, tip hash, record subject, key id), or it is
@@ -571,6 +630,8 @@ JSON object per line:
 | `org_admin_reads_checkpoints.ndjson` | Signed-tree-head envelopes over the read log. |
 | `vault_batch_heads.ndjson` | Signed batch heads. Only from a Server that signs entries in batches; read when present. |
 | `vault_batch_leaves.ndjson` | One leaf per batched entry, with its inclusion path to a head. Read when present. |
+| `vault_history_seals.ndjson` | History seals an ML-DSA key signed at the retirement of a classical key. Read when present; see "History seal". |
+| `vault_history_seal_leaves.ndjson` | One leaf per chain per seal, with its inclusion path to the seal's root. Read when present. |
 
 An entry signed in a batch carries a marker in its signed header and no
 signature of its own. It is verified through its leaf (the chain, the

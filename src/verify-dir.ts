@@ -16,7 +16,8 @@ import {
   type VerifyDumpOptions,
 } from './dump-verifier.js';
 import { DumpBatches } from './batches.js';
-import { DEFAULT_FILENAMES, loadCompanions, streamBatchLeaves, streamVaultEntries, type DumpFiles } from './loader.js';
+import { DumpHistorySeals } from './history-seals.js';
+import { DEFAULT_FILENAMES, loadCompanions, streamBatchLeaves, streamHistorySealLeaves, streamVaultEntries, type DumpFiles } from './loader.js';
 import type { VerifyReport } from './types.js';
 
 /**
@@ -55,6 +56,7 @@ export function verifyDumpStreaming(
       keys,
       options,
       new DumpBatches(companions.batchHeads ?? [], streamBatchLeaves(dumpDir, filenames), keys.registry),
+      new DumpHistorySeals(companions.historySeals ?? [], streamHistorySealLeaves(dumpDir, filenames), keys.registry, keys.trust ?? null),
     ),
     verifyOrgAdminReadsChains(companions.orgAdminReads, companions.orgAdminReadsCheckpoints, keys),
     keys,

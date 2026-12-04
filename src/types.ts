@@ -28,6 +28,7 @@ import type {
   OptionalCheck,
 } from '@agledger/verify-core';
 import type { BatchHeadDump, BatchLeafDump } from './batches.js';
+import type { HistorySealDump, HistorySealLeafDump } from './history-seals.js';
 
 /**
  * Every code this verifier reports. It is the shared `@agledger/verify-core`
@@ -193,6 +194,10 @@ export interface Dump {
   batchHeads?: BatchHeadDump[];
   /** vault_batch_leaves.ndjson; one row per batched entry in the dump. */
   batchLeaves?: BatchLeafDump[];
+  /** vault_history_seals.ndjson; absent or empty on a dump from a Server that has retired no classical key from an ML-DSA process. */
+  historySeals?: HistorySealDump[];
+  /** vault_history_seal_leaves.ndjson; one row per chain in the dump per seal. */
+  historySealLeaves?: HistorySealLeafDump[];
 }
 
 export interface Failure {
@@ -294,6 +299,25 @@ export interface VaultChainsReport {
   /** Rows in vault_batch_heads.ndjson. */
   batchHeadCount: number;
   /**
+   * Entries an Ed25519, ES256 or ES384 key signed that sit at or below their
+   * chain's leaf in the history seal covering that key. Zero when no seal
+   * policy applied: no `trustAnchors`, or a walk that reaches no ML-DSA key.
+   */
+  sealedEntries: number;
+  /**
+   * Entries a classical key signed that no history seal covers. Valid, and
+   * resting on their classical signature alone: a report with any reads
+   * `unanchored`, never `trusted`. See `unsealedKeys`.
+   */
+  unsealedEntries: number;
+  /**
+   * Each classical key no seal covers, once, with what would seal it. A key
+   * lands here through an entry or a vault checkpoint it signed.
+   */
+  unsealedKeys: Array<{ keyId: string; detail: string }>;
+  /** Rows in vault_history_seals.ndjson. */
+  historySealCount: number;
+  /**
    * Cert public keys taken from the dump itself: the `publicKeyJwk` each
    * `EPHEMERAL_CERT_ISSUED` entry signs on the platform-ops chain, counted
    * once per key and only from a chain that verified clean. Used beside any
@@ -343,6 +367,9 @@ export interface TenantAdminReadsReport {
  *   - `unanchored`: every check ran clean, but no `trustAnchors` were given,
  *     so every key was taken from the dump's own `vault_signing_keys` and a key
  *     written into the database alone would pass. A pass, not a trusted one.
+ *     A pinned run that reaches an ML-DSA key reads `unanchored` too when any
+ *     entry rests on a classical key no history seal covers
+ *     (`vault.unsealedKeys`).
  *   - `failed`: at least one failure (see `failureCount` on each section and
  *     `keyTrust.findings`).
  */

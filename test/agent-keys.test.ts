@@ -322,6 +322,7 @@ describe('--agent-keys on a dump directory', () => {
       key_anchoring: 'applied',
       federation_wire: 'skipped_no_input',
       evidence_binding: 'skipped_no_input',
+      history_seal: 'skipped_no_input',
     });
     expect(report.vault.agentSignatures).toEqual({ present: 15, verified: 8 });
   });

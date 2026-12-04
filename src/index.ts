@@ -7,6 +7,8 @@ export {
   BATCH_FILENAMES,
   DEFAULT_FILENAMES,
   streamBatchLeaves,
+  HISTORY_SEAL_FILENAMES,
+  streamHistorySealLeaves,
 } from './loader.js';
 export type { DumpFiles } from './loader.js';
 export {
@@ -24,6 +26,8 @@ export type { DumpKeyTrust, KeyTrustOptions, VaultChainOptions, VerifyDumpOption
 export { verifyDumpStreaming } from './verify-dir.js';
 export { DumpBatches, batchChainKey } from './batches.js';
 export type { BatchHeadDump, BatchLeafDump } from './batches.js';
+export { DumpHistorySeals } from './history-seals.js';
+export type { HistorySealDump, HistorySealLeafDump } from './history-seals.js';
 export type {
   AccountedReadLogEntry,
   Dump,

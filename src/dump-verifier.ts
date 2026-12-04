@@ -80,6 +80,7 @@ import {
   parseTrustAnchors,
   placeInKeyWindow,
   reportKeyTrust,
+  sealedVerdict,
   settleKeyTrust,
   trustKeyFromDumpRow,
   verdictOf,
@@ -115,6 +116,7 @@ import type {
   VerifyReport,
 } from './types.js';
 import { DumpBatches, batchChainKey } from './batches.js';
+import { DumpHistorySeals, sealStanding, type HistorySealProofs } from './history-seals.js';
 import { IssuerContinuity } from './issuer-continuity.js';
 
 /** Options for the vault-chain walk. */
@@ -221,6 +223,11 @@ export interface DumpKeyTrust {
    * keys' statements sign.
    */
   signingSince: string | null;
+  /**
+   * The walk itself, null when no `trustAnchors` were given. The history
+   * seals are judged against it: with none, no entry is held to a seal.
+   */
+  trust?: KeyTrust | null;
 }
 
 /**
@@ -280,7 +287,7 @@ export function walkDumpKeys(
     ...signingKeys.map((k) => ({ activatedAt: k.activated_at ?? null })),
     ...signed,
   ]);
-  return { registry, report: reportKeyTrust(registry, trust, null), signingSince };
+  return { registry, report: reportKeyTrust(registry, trust, null), signingSince, trust };
 }
 
 function buildVaultKeyRegistry(keys: readonly SigningKeyDump[]): KeyRegistry {
@@ -524,8 +531,9 @@ function chainLabel(chainKey: string): string {
 function toNormalizedEntry(scopeId: string, e: VaultEntryDump, batches: DumpBatches): NormalizedEntry {
   return {
     scopeId,
-    // A batch leaf hashes the chain's uuid, which for a schema chain is not
-    // the key its rows are grouped under.
+    // A batch or history-seal leaf hashes the chain's uuid, which for a
+    // schema chain is not the key its rows are grouped under. The platform-ops
+    // chain is grouped under the all-zero uuid, the key its seal leaf carries.
     batchChainKey: batchChainKey(scopeId),
     batch: batches.proofFor(scopeId, e.chain_position),
     chainPosition: e.chain_position,
@@ -585,6 +593,7 @@ function verifyChainCheckpoints(
   keys: DumpKeyTrust,
   failures: FailureSink,
   accounted: CappedSink<AccountedEntry>,
+  seals: { holder: DumpHistorySeals; proofs: HistorySealProofs; unsealed: (keyId: string, detail: string) => void } | null = null,
 ): { held: boolean } {
   const { signingSince } = keys;
   const setAside = new Set<VaultCheckpointDump>();
@@ -703,6 +712,23 @@ function verifyChainCheckpoints(
       });
       if (window !== null) {
         failures.push({ ...window, scopeId: chainKey, position: cp.chain_position, signingKeyId: cp.signing_key_id });
+        continue;
+      }
+      // A checkpoint a classical key signed is held to the history seal
+      // covering that key, as an entry is: at or below the sealed position.
+      const standing = seals === null
+        ? null
+        : sealStanding(seals.holder.plan, cp.signing_key_id, batchChainKey(chainKey), seals.proofs, cp.chain_position, (at) => chain[at - 1]?.payload_hash, 'Checkpoint');
+      if (standing?.state === 'unsealed') {
+        seals?.unsealed(cp.signing_key_id, standing.detail);
+      } else if (standing?.state === 'failed') {
+        failures.push({
+          code: standing.code,
+          message: `${label} pos ${cp.chain_position}: ${standing.detail}`,
+          scopeId: chainKey,
+          position: cp.chain_position,
+          signingKeyId: cp.signing_key_id,
+        });
       }
     }
   }
@@ -766,6 +792,7 @@ export function verifyVaultChains(
   keys: DumpKeyTrust,
   options: VaultChainOptions = {},
   batches: DumpBatches = new DumpBatches([], [], keys.registry),
+  seals: DumpHistorySeals = new DumpHistorySeals([], [], keys.registry, keys.trust ?? null),
 ): VaultChainsReport {
   const failures = new FailureSink();
   const accounted = new CappedSink<AccountedEntry>();
@@ -795,12 +822,21 @@ export function verifyVaultChains(
     federation_wire: 'skipped_no_input',
     // A dump carries no inlined evidence.
     evidence_binding: 'skipped_no_input',
+    // `applied` once an entry is held to a seal or found unsealed: only on a
+    // walk that reaches an ML-DSA key.
+    history_seal: 'skipped_no_input',
   };
   const agentSignatures = { present: 0, verified: 0 };
   const federationWire = { present: 0, verified: 0, failed: 0, afterRetirement: 0 };
   let signedEntries = 0;
   let batchedEntries = 0;
   let pendingEntries = 0;
+  let sealedEntries = 0;
+  let unsealedEntries = 0;
+  const unsealedKeys = new Map<string, string>();
+  const unsealed = (keyId: string, detail: string): void => {
+    if (!unsealedKeys.has(keyId)) unsealedKeys.set(keyId, detail);
+  };
 
   const checkpointsByChain = new Map<string, VaultCheckpointDump[]>();
   for (const cp of checkpoints) {
@@ -838,6 +874,10 @@ export function verifyVaultChains(
     batchedEntries,
     pendingEntries,
     batchHeadCount: batches.headCount,
+    sealedEntries,
+    unsealedEntries,
+    unsealedKeys: [...unsealedKeys].map(([keyId, detail]) => ({ keyId, detail })),
+    historySealCount: seals.sealCount,
   });
 
   const closeChain = (chainKey: string): void => {
@@ -849,6 +889,8 @@ export function verifyVaultChains(
     byIntegerColumn(chain, (r) => r.chain_position);
     const normalized = chain.map((e) => toNormalizedEntry(chainKey, e, batches));
     batches.release(chainKey);
+    const historySealProofs = seals.proofsFor(chainKey);
+    seals.release(chainKey);
     // `signingSince` is passed rather than left for the core to derive from
     // `keyRegistry`, so it is the same instant the checkpoint pass uses.
     const result = verifyChain(normalized, keyRegistry, {
@@ -858,6 +900,8 @@ export function verifyVaultChains(
       allowAfterRetirement: options.allowAfterRetirement,
       batchHeads: batches.heads,
       batchPendingSince: batches.pendingSince,
+      historySeals: seals.plan,
+      historySealProofs,
     });
     for (const check of Object.keys(optionalChecks) as OptionalCheck[]) {
       if (result.optionalChecks[check] === 'applied') optionalChecks[check] = 'applied';
@@ -865,6 +909,9 @@ export function verifyVaultChains(
     signedEntries += result.signatureCoverage.signed;
     batchedEntries += result.signatureCoverage.batched;
     pendingEntries += result.signatureCoverage.pending;
+    sealedEntries += result.historySeal.sealed;
+    unsealedEntries += result.historySeal.unsealed;
+    for (const k of result.historySeal.unsealedKeys) unsealed(k.keyId, k.detail);
     agentSignatures.present += result.agentSignatures.present;
     agentSignatures.verified += result.agentSignatures.verified;
     federationWire.present += result.federationWire.present;
@@ -874,7 +921,8 @@ export function verifyVaultChains(
     const failuresBefore = failures.count;
     collectChainFailures(chainKey, result, failures);
     for (const a of result.accounted) accounted.push(a);
-    if (verifyChainCheckpoints(chain, checkpointsByChain.get(chainKey) ?? [], keys, failures, accountedCheckpoints).held) {
+    const sealContext = { holder: seals, proofs: historySealProofs, unsealed };
+    if (verifyChainCheckpoints(chain, checkpointsByChain.get(chainKey) ?? [], keys, failures, accountedCheckpoints, sealContext).held) {
       checkpointedChainCount++;
     }
     checkpointsByChain.delete(chainKey);
@@ -1347,7 +1395,10 @@ export function assembleReport(
   // (see verdictOf).
   const keyTrust = settleKeyTrust(keys.report, vault.signedEntries);
   const failed = vault.failureCount > 0 || orgAdminReads.failureCount > 0 || keyTrust.findings.length > 0;
-  const verdict = verdictOf({ valid: !failed, keyTrust }, passesUnpinned);
+  // An unsealed key rests on its classical signatures alone, which no ML-DSA
+  // key vouches for: such a report is never `trusted`. A key lands in
+  // `unsealedKeys` through an entry or a checkpoint it signed.
+  const verdict = sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned), { unsealed: vault.unsealedKeys.length });
   return {
     ok: !failed,
     verdict,
@@ -1361,7 +1412,14 @@ export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyR
   assertDumpOptions('verifyDump', options);
   const keys = walkDumpKeys(dump.signingKeys, dump.keyStatements, options);
   return assembleReport(
-    verifyVaultChains(dump.vaultEntries, dump.vaultCheckpoints, keys, options, new DumpBatches(dump.batchHeads ?? [], dump.batchLeaves ?? [], keys.registry)),
+    verifyVaultChains(
+      dump.vaultEntries,
+      dump.vaultCheckpoints,
+      keys,
+      options,
+      new DumpBatches(dump.batchHeads ?? [], dump.batchLeaves ?? [], keys.registry),
+      new DumpHistorySeals(dump.historySeals ?? [], dump.historySealLeaves ?? [], keys.registry, keys.trust ?? null),
+    ),
     verifyOrgAdminReadsChains(dump.orgAdminReads, dump.orgAdminReadsCheckpoints, keys),
     keys,
     () => verifyDump(dump, withoutPin(options)).ok,

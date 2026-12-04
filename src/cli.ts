@@ -393,6 +393,17 @@ An entry signed that way is verified through its leaf and the signed head the
 leaf names. One written after the newest head has no leaf yet: it is reported
 as not yet covered, and is not counted as verified.
 
+A dump from a Server that has retired an Ed25519, ES256 or ES384 vault key
+from a process that signs with ML-DSA also carries, and the verifier reads
+when present:
+  vault_history_seals.ndjson
+  vault_history_seal_leaves.ndjson
+With a --trust-anchor that reaches an ML-DSA key (pin the newest ML-DSA key),
+every entry and checkpoint such a key signed is held to the seal an ML-DSA key
+signed at its retirement: at or below its chain's sealed tip, and the sealed
+tip is the entry the chain holds. A key no seal covers leaves its entries
+valid but unsealed, and the verdict reads VERIFIED, NOT ANCHORED.
+
 audit_vault.ndjson is streamed, so vault size is bounded by disk, not memory.
 
 Exit codes:
@@ -402,7 +413,8 @@ Exit codes:
   2  could NOT verify (input missing, unreadable, or malformed; no verdict)
   3  NOT ANCHORED: a --trust-anchor was given and nothing anchored to it
      (nothing fails without the pin, but the pin was not met: an artifact
-     from another Server, or a forged one carrying its own keys, ends here)
+     from another Server, or a forged one carrying its own keys, ends here),
+     or entries rest on an Ed25519, ES256 or ES384 key no history seal covers
 
 Codes 1 and 2 mean opposite things. Treat only 1 as evidence of tampering.
 `;
@@ -450,6 +462,50 @@ function batchedSummary(vault: { batchHeadCount: number; batchedEntries: number;
   const signed = `${vault.batchedEntries} entr${vault.batchedEntries === 1 ? 'y' : 'ies'} signed through ${heads}`;
   if (vault.pendingEntries === 0) return signed;
   return `${signed}; ${vault.pendingEntries} written after the newest head and NOT yet covered by one (not verified: take the dump again to get their leaves)`;
+}
+
+/** What would seal a key, when verify-core's detail does not already say it. */
+function unsealedKeyLine(key: { keyId: string; detail: string }, indent: string, artifact: 'dump' | 'export'): string {
+  const next = key.detail.includes('Retire it')
+    ? ''
+    : artifact === 'dump'
+      ? ' If the Server wrote a seal at or after that retirement, take the dump again with vault_history_seals.ndjson and vault_history_seal_leaves.ndjson.'
+      : ' If the Server wrote a seal at or after that retirement, take the export again from a Server that lists it in exportMetadata.historySeals.';
+  // verify-core words its next step for an export; a dump is taken again the same way.
+  const detail = artifact === 'dump' ? key.detail.replace('take the export again', 'take the dump again') : key.detail;
+  return `${indent}unsealed key ${key.keyId}: ${detail}${next}`;
+}
+
+/**
+ * The history-seal line: how the entries an Ed25519, ES256 or ES384 key signed
+ * stand against the seals an ML-DSA key signed. `sealCount` is null on an
+ * export, which does not count its seals apart from its proofs.
+ */
+function historySealSummary(
+  counts: { sealed: number; unsealed: number; unsealedKeyCount: number; sealCount: number | null },
+  check: CheckApplicability,
+  keyTrust: KeyTrustReport,
+  failed: boolean,
+): string | null {
+  const seals = counts.sealCount === null ? '' : ` seals=${counts.sealCount}`;
+  if (check !== 'applied') {
+    if (counts.sealCount === null || counts.sealCount === 0) return null;
+    return keyTrust.status === 'no_anchor'
+      ? `${seals.trim()} (not checked: no --trust-anchor was given; pin an ML-DSA vault key to hold entries to them)`
+      : `${seals.trim()} (no entry was held to one: the --trust-anchor reaches no ML-DSA key, or no entry here is signed by a key a seal covers)`;
+  }
+  const base = `sealed=${counts.sealed} unsealed=${counts.unsealed}${seals}${failed ? COUNTED_ON_SOUND_ENTRIES : ''}`;
+  const parts: string[] = [];
+  if (counts.sealed > 0) {
+    parts.push(`${counts.sealed} signed by an Ed25519, ES256 or ES384 key, each at or below its chain's tip in the history seal an ML-DSA key signed at that key's retirement`);
+  }
+  if (counts.unsealed > 0) {
+    parts.push(`${counts.unsealed} signed by ${counts.unsealedKeyCount === 1 ? 'a key' : `${counts.unsealedKeyCount} keys`} no seal covers, resting on that classical signature alone and NOT vouched for by an ML-DSA key: see below`);
+  } else if (counts.unsealedKeyCount > 0) {
+    parts.push(`a checkpoint is signed by ${counts.unsealedKeyCount === 1 ? 'a key' : `${counts.unsealedKeyCount} keys`} no seal covers: see below`);
+  }
+  if (parts.length === 0) return failed ? `${base} (none among them)` : base;
+  return `${base} (${parts.join('; ')})`;
 }
 
 /** What an export's coverage line adds on a Server that signs in batches. */
@@ -547,7 +603,7 @@ function agentSignatureSummary(
  * nothing wrong but anchored nothing can never be read, or grepped, as a
  * trusted PASS.
  */
-function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, valid: boolean): string[] {
+function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, valid: boolean, unsealedKeyCount = 0): string[] {
   if (verdict === 'trusted') {
     return [
       `[PASS] AGLedger offline verification (${kind})`,
@@ -569,6 +625,15 @@ function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, vali
       '  reads as unanchored. Without the pin, nothing fails: this is the result for an artifact',
       '  from another Server than the one pinned, and equally for one re-signed wholesale under',
       '  keys of its own. NOT a trusted verdict. Check that the pin is this Server\'s vault key.',
+    ];
+  }
+  if (unsealedKeyCount > 0) {
+    return [
+      `[VERIFIED, NOT ANCHORED] AGLedger offline verification (${kind})`,
+      '  Nothing failed, but this is NOT a trusted verdict: the --trust-anchor reaches an ML-DSA key,',
+      `  and rows here are signed by ${unsealedKeyCount === 1 ? 'an Ed25519, ES256 or ES384 key' : `${unsealedKeyCount} Ed25519, ES256 or ES384 keys`} that no history seal`,
+      '  covers, so they rest on their classical signatures alone. Each such key is listed under',
+      '  "history seal" below, with what seals it.',
     ];
   }
   if (keyTrust.status === 'no_anchored_signature') {
@@ -625,7 +690,7 @@ function accountedChainName(a: AccountedEntry): string {
 
 export function formatDumpReportText(report: VerifyReport, options: TextReportOptions = {}): string {
   const lines: string[] = [];
-  lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok));
+  lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.vault.unsealedKeys.length));
   lines.push('');
   lines.push('key anchoring');
   lines.push(...keyTrustLines(report.keyTrust, '  '));
@@ -644,6 +709,14 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   if (report.vault.batchHeadCount > 0 || report.vault.batchedEntries > 0 || report.vault.pendingEntries > 0) {
     lines.push(`  batched     : ${batchedSummary(report.vault)}`);
   }
+  const sealLine = historySealSummary(
+    { sealed: report.vault.sealedEntries, unsealed: report.vault.unsealedEntries, unsealedKeyCount: report.vault.unsealedKeys.length, sealCount: report.vault.historySealCount },
+    report.vault.optionalChecks.history_seal,
+    report.keyTrust,
+    report.vault.failureCount > 0,
+  );
+  if (sealLine !== null) lines.push(`  history seal: ${sealLine}`);
+  lines.push(...report.vault.unsealedKeys.map((k) => unsealedKeyLine(k, '    ', 'dump')));
   lines.push(`  failures    : ${report.vault.failureCount}`);
   lines.push(...failureLines(report.vault.failures, report.vault.failureCount, '    '));
   if (report.vault.accountedCount > 0) {
@@ -690,7 +763,7 @@ export function formatExportReportText(
   options: TextReportOptions = {},
 ): string {
   const lines: string[] = [];
-  lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid));
+  lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.historySeal.unsealedKeys.length));
   lines.push('');
   lines.push(`  record            : ${result.recordId}`);
   lines.push(`  entries           : ${result.verifiedEntries}/${result.totalEntries} verified`);
@@ -716,6 +789,14 @@ export function formatExportReportText(
     `  peer messages     : ${federationWireSummary(result.federationWire, options.federationKeysSupplied ?? false, !result.valid)}`,
   );
   lines.push(`  evidence bodies   : ${evidenceBindingSummary(result.evidenceBinding, !result.valid)}`);
+  const sealLine = historySealSummary(
+    { ...result.historySeal, unsealedKeyCount: result.historySeal.unsealedKeys.length, sealCount: null },
+    result.optionalChecks.history_seal,
+    result.keyTrust,
+    !result.valid,
+  );
+  if (sealLine !== null) lines.push(`  history seal      : ${sealLine}`);
+  lines.push(...result.historySeal.unsealedKeys.map((k) => unsealedKeyLine(k, '    ', 'export')));
   if (result.brokenAt) {
     lines.push(`  broken at pos ${result.brokenAt.position}: [${result.brokenAt.code}] ${result.brokenAt.detail ?? ''}`);
   }
@@ -915,6 +996,7 @@ export function dumpReportWithFlags(report: VerifyReport): VerifyReport {
       failures: report.vault.failures.map(failure),
       accounted: report.vault.accounted.map((a) => ({ ...a, detail: flagWording(a.detail) })),
       accountedCheckpoints: report.vault.accountedCheckpoints.map((a) => ({ ...a, detail: flagWording(a.detail) })),
+      unsealedKeys: report.vault.unsealedKeys.map((k) => ({ ...k, detail: flagWording(k.detail) })),
     },
     orgAdminReads: {
       ...report.orgAdminReads,

@@ -39,6 +39,7 @@ function exportResult(overrides: Partial<VerifyExportResult> = {}): VerifyExport
       key_anchoring: 'skipped_no_input',
       federation_wire: 'skipped_no_input',
       evidence_binding: 'skipped_no_input',
+      history_seal: 'skipped_no_input',
       entry_count: 'skipped_no_input',
       checkpoint_evidence: 'skipped_no_input',
       receipts: 'skipped_no_input',
@@ -48,6 +49,7 @@ function exportResult(overrides: Partial<VerifyExportResult> = {}): VerifyExport
     agentSignatures: { present: 0, verified: 0 },
     federationWire: { present: 0, verified: 0, failed: 0, afterRetirement: 0 },
     evidenceBinding: { present: 0, verified: 0, clientHashed: 0, failed: 0 },
+    historySeal: { sealed: 0, unsealed: 0, unsealedKeys: [] },
     entryCount: { expectedEntries: null, statedEntries: null },
     checkpointEvidence: { position: null, state: 'absent' },
     receipts: { present: 0, verified: 0 },
@@ -699,6 +701,8 @@ describe('dumpReportWithFlags', () => {
         accountedCheckpoints: [{ code: 'CHAIN_SIGNED_BY_DISTRUSTED_KEY' as const, chain: 'record' as const, recordId: 'distrustedKeys', orgId: 'trustAnchors', scopeId: 'requireKeyId', position: 0, keyId: 'agentKeys', detail: 'which distrustedKeys names' }],
         optionalChecks: {} as VerifyReport['vault']['optionalChecks'],
         agentSignatures: { present: 0, verified: 0 },
+        sealedEntries: 0, unsealedEntries: 1, historySealCount: 0,
+        unsealedKeys: [{ keyId: 'trustAnchors', detail: 'not sealed; pin it in trustAnchors' }],
       },
       orgAdminReads: {
         orgCount: 1, leafCount: 0, checkpointCount: 0, witnessCosignedCheckpoints: [], failureCount: 1, accountedCount: 1,
@@ -715,6 +719,7 @@ describe('dumpReportWithFlags', () => {
     expect(out.vault.accounted[0]).toMatchObject({ recordId: 'distrustedKeys', orgId: 'trustAnchors', scopeId: 'requireKeyId', keyId: 'agentKeys', detail: 'which --distrusted-key names' });
     expect(out.orgAdminReads.failures[0]).toEqual({ code: 'TENANT_READ_KEY_UNANCHORED', message: 'pin it with --trust-anchor', scopeId: 'trustAnchors' });
     expect(out.vault.accountedCheckpoints[0]).toMatchObject({ recordId: 'distrustedKeys', keyId: 'agentKeys', detail: 'which --distrusted-key names' });
+    expect(out.vault.unsealedKeys[0]).toEqual({ keyId: 'trustAnchors', detail: 'not sealed; pin it with --trust-anchor' });
     expect(out.orgAdminReads.accounted[0]).toEqual({ code: 'CHAIN_SIGNED_BY_DISTRUSTED_KEY', orgId: 'trustAnchors', kind: 'leaf', at: 0, keyId: 'agentKeys', detail: 'which --distrusted-key names' });
   });
 });

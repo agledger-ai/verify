@@ -24,6 +24,7 @@ import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import { join } from 'node:path';
 import type { BatchHeadDump, BatchLeafDump } from './batches.js';
+import type { HistorySealDump, HistorySealLeafDump } from './history-seals.js';
 import type {
   Dump,
   KeyStatementDump,
@@ -57,6 +58,17 @@ export interface DumpFiles {
    * in the dump. Defaults to `vault_batch_leaves.ndjson`.
    */
   batchLeaves?: string;
+  /**
+   * Read when present: the history seals an ML-DSA key signed at the
+   * retirement of each classical vault key. Defaults to
+   * `vault_history_seals.ndjson`.
+   */
+  historySeals?: string;
+  /**
+   * Read when present: one leaf, with its inclusion path, per chain in the
+   * dump per seal. Defaults to `vault_history_seal_leaves.ndjson`.
+   */
+  historySealLeaves?: string;
 }
 
 export const DEFAULT_FILENAMES: DumpFiles = {
@@ -75,6 +87,16 @@ export const DEFAULT_FILENAMES: DumpFiles = {
 export const BATCH_FILENAMES = {
   batchHeads: 'vault_batch_heads.ndjson',
   batchLeaves: 'vault_batch_leaves.ndjson',
+} as const;
+
+/**
+ * The two files a Server writes once it has retired a classical vault key
+ * from a process that signs with ML-DSA. Kept out of `DEFAULT_FILENAMES`,
+ * which lists the files every dump has.
+ */
+export const HISTORY_SEAL_FILENAMES = {
+  historySeals: 'vault_history_seals.ndjson',
+  historySealLeaves: 'vault_history_seal_leaves.ndjson',
 } as const;
 
 /**
@@ -199,7 +221,23 @@ export function* streamBatchLeaves(
 }
 
 /**
- * Load every companion file except the vault entries and the batch leaves. Each is bounded by
+ * Stream `vault_history_seal_leaves.ndjson` one parsed row at a time, or
+ * nothing when the dump has no such file.
+ */
+export function* streamHistorySealLeaves(
+  dumpDir: string,
+  filenames: DumpFiles = DEFAULT_FILENAMES,
+): Generator<HistorySealLeafDump> {
+  const path = optionalFile(dumpDir, filenames.historySealLeaves ?? HISTORY_SEAL_FILENAMES.historySealLeaves);
+  if (path === null) return;
+  for (const [line, lineNumber] of readLines(path)) {
+    yield parseLine<HistorySealLeafDump>(line, lineNumber, path);
+  }
+}
+
+/**
+ * Load every companion file except the vault entries and the batch and
+ * history-seal leaves. Each is bounded by
  * something small (checkpoint interval, key rotations and their statements,
  * admin cross-party reads), and the checkpoint, Merkle and trust passes need
  * them all in memory anyway.
@@ -207,10 +245,12 @@ export function* streamBatchLeaves(
 export function loadCompanions(
   dumpDir: string,
   filenames: DumpFiles = DEFAULT_FILENAMES,
-): Omit<Dump, 'vaultEntries' | 'batchLeaves'> {
+): Omit<Dump, 'vaultEntries' | 'batchLeaves' | 'historySealLeaves'> {
   const batchHeads = optionalFile(dumpDir, filenames.batchHeads ?? BATCH_FILENAMES.batchHeads);
+  const historySeals = optionalFile(dumpDir, filenames.historySeals ?? HISTORY_SEAL_FILENAMES.historySeals);
   return {
     batchHeads: batchHeads === null ? [] : readNdjson<BatchHeadDump>(batchHeads),
+    historySeals: historySeals === null ? [] : readNdjson<HistorySealDump>(historySeals),
     vaultCheckpoints: readNdjson<VaultCheckpointDump>(join(dumpDir, filenames.vaultCheckpoints)),
     signingKeys: readNdjson<SigningKeyDump>(join(dumpDir, filenames.signingKeys)),
     keyStatements: readNdjson<KeyStatementDump>(join(dumpDir, filenames.keyStatements)),
@@ -226,5 +266,6 @@ export function loadDump(dumpDir: string, filenames: DumpFiles = DEFAULT_FILENAM
     vaultEntries: readNdjson<VaultEntryDump>(join(dumpDir, filenames.vaultEntries)),
     ...loadCompanions(dumpDir, filenames),
     batchLeaves: [...streamBatchLeaves(dumpDir, filenames)],
+    historySealLeaves: [...streamHistorySealLeaves(dumpDir, filenames)],
   };
 }
