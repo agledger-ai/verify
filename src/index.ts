@@ -60,6 +60,8 @@ export type { CliResult, ParsedArgs, CannotVerifyReport, TextReportOptions } fro
 // or the low-level primitives need not add a second dependency.
 export {
   verifyAuditExport,
+  auditVaultExportKind,
+  NOT_A_RECORD_EXPORT,
   verifyChain,
   buildKeyRegistry,
   buildAgentKeyRegistry,
@@ -87,6 +89,7 @@ export type {
   NormalizedEntry,
   ChainResult,
   AgentPublicKeyJwk,
+  AgentKeyEntry,
   AgentKeyRegistry,
   FederationKeyEntry,
   FederationKeyRegistry,

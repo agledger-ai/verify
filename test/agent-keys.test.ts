@@ -356,6 +356,13 @@ describe('--agent-keys on a dump directory', () => {
     const report = verifyDumpStreaming(DUMP, undefined, { agentKeys: [JWK] });
     expect(report.vault.agentSignatures).toEqual({ present: 15, verified: 8 });
   });
+
+  it('the library entry point takes a key wrapped as an agent records it, { certId, publicKeyJwk }', () => {
+    const wrapped = { certId: 'cert-1', publicKeyJwk: JWK };
+    expect(verifyDumpStreaming(DUMP, undefined, { agentKeys: [wrapped] }).vault.agentSignatures).toEqual({ present: 15, verified: 8 });
+    expect(verifyDumpStreaming(DUMP, undefined, { agentKeys: [{ publicKeyJwk: otherJwk() }, keyEntry] }).vault.agentSignatures)
+      .toEqual({ present: 15, verified: 8 });
+  });
 });
 
 function readSlice(): VaultEntryDump[] {

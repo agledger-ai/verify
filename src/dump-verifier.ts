@@ -88,6 +88,7 @@ import {
   verifyCoseSign1,
   writtenWhileSigning,
   type AccountedEntry,
+  type AgentKeyEntry,
   type AgentPublicKeyJwk,
   type FederationKeyEntry,
   type ChainResult,
@@ -133,9 +134,12 @@ export interface VaultChainOptions {
    * re-verified offline; one that does not verify fails
    * `CHAIN_AGENT_SIGNATURE_INVALID`. A key is matched only through the
    * thumbprint the entry signed, so a key for another cert matches nothing.
-   * Anything that is not an agent cert key JWK throws `TypeError`.
+   * Each key is a bare JWK or an entry wrapping it as
+   * `{ publicKeyJwk: {...} }` (how an agent records the key it sent, beside
+   * its `certId`); only the JWK is read. Anything that is not an agent cert
+   * key JWK throws `TypeError`.
    */
-  agentKeys?: ReadonlyArray<AgentPublicKeyJwk>;
+  agentKeys?: ReadonlyArray<AgentPublicKeyJwk | AgentKeyEntry>;
   /**
    * Federation keys of the Servers this one peers with, keyed by hub id:
    * `{ [hubId]: publicKey }` or `[{ hubId, publicKey }]`, each as the peer

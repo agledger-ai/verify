@@ -74,6 +74,11 @@ agledger-verify <target> [--trust-anchor sha256:<hex>]...
   verifier (`verifyAuditExport` from `@agledger/verify-core`). The HTML export
   (`?format=html`) is read from the JSON export it embeds, so the saved page
   verifies as it is.
+- a page of `GET /v1/audit-vault/export` or
+  `GET /v1/audit-vault/schema-chain/export` holds part of each chain it
+  touches, so it is refused by name with exit `2` and no verdict. Verify a
+  record from its `/audit-export` document, or every chain from a dump
+  directory.
 
 `--report-format json` emits a single JSON object (not NDJSON), including for
 input errors, so a machine consumer always gets something parseable.
@@ -463,6 +468,10 @@ const report = verifyDumpStreaming('/path/to/dump', undefined, { agentKeys: [age
 console.log(report.vault.optionalChecks.agent_signature); // 'applied' once a key matched
 console.log(report.vault.agentSignatures); // e.g. { present: 12, verified: 6 }
 ```
+
+Each `agentKeys` entry is a bare JWK or one wrapped as
+`{ publicKeyJwk: {...} }` beside its `certId`, as an agent records it; only the
+JWK is read.
 
 ### Messages from a federated peer
 

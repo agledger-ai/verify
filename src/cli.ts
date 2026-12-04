@@ -28,6 +28,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { embeddedAuditExportJson, looksLikeHtml } from './html-export.js';
 import {
+  NOT_A_RECORD_EXPORT,
+  auditVaultExportKind,
   buildAgentKeyRegistry,
   assertNotPinnedAndDistrusted,
   parseDistrustedKeys,
@@ -1216,12 +1218,17 @@ export function runCli(argv: readonly string[]): CliResult {
       parsed.reportFormat,
     );
   }
+  // A page of the cross-record exports is refused by name: it holds part of
+  // each chain it touches, so no verdict is reached on it.
+  const otherExport = auditVaultExportKind(parsedJson);
+  if (otherExport !== null) {
+    return cannotVerify(`${parsed.target}: ${NOT_A_RECORD_EXPORT[otherExport]}`, parsed.reportFormat);
+  }
   if (!looksLikeAuditExport(parsedJson)) {
-    return {
-      exitCode: EXIT_CANNOT_VERIFY,
-      stdout: '',
-      stderr: `${parsed.target} is neither a dump directory nor an /audit-export JSON document (expected exportMetadata + entries).\n\n${HELP_TEXT}`,
-    };
+    return cannotVerify(
+      `${parsed.target} is neither a dump directory nor an /audit-export JSON document (expected exportMetadata + entries). Run agledger-verify --help for usage.`,
+      parsed.reportFormat,
+    );
   }
 
   let publicKeys: Record<string, string> | ReadonlyArray<SuppliedKeyEntry> | undefined;

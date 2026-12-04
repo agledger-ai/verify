@@ -25,6 +25,8 @@ Reads the exports and dumps of AGLedger Server 4.0.0. An embedded checkpoint and
 
 ### Changed
 
+- **A page of `GET /v1/audit-vault/export` or `GET /v1/audit-vault/schema-chain/export` is refused by name.** `agledger-verify <file>` exits `2` with the sentence verify-core gives for it, in text or as JSON under `--report-format json`, and reaches no verdict. A file that is neither a dump directory nor an `/audit-export` document now gets a one-line pointer to `--help` in place of the whole help text, and its message also arrives as JSON under `--report-format json`; the exit code is unchanged. `auditVaultExportKind` and `NOT_A_RECORD_EXPORT` are re-exported from verify-core.
+- **The `agentKeys` option of `verifyDump` and `verifyDumpStreaming` takes an entry wrapped as `{ publicKeyJwk: {...} }`** as well as a bare JWK, as `--agent-keys` always has. The `AgentKeyEntry` type is re-exported from verify-core.
 - **A key-history statement that does not verify takes no part.** `--federation-key-history` used to refuse a history holding any statement that does not verify. It now leaves that statement out, with the keys it alone links, and refuses the history only when it admits none of the keys given by `--federation-key` for that hub.
 - `LICENSE` section 7 names AGLedger as the only trademark of AGLedger LLC.
 - The README's `agentKeys` example is a P-384 cert key and its `--federation-key` examples are ES384 keys, the forms a Server from 4.0.0 issues.
