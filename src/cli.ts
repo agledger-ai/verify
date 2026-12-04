@@ -457,11 +457,12 @@ Exit codes:
      from those checks (a closure or an entry the walk could not reach past
      them) are listed and marked so. Under a --trust-anchor this host
      computes, a key is trusted only through signatures this host computed,
-     and only signatures over data are assumed. With no such pin (none, or
-     only one of an algorithm this host refused) the key statements this host
-     could not check are assumed too, so a forgery reads the same: pin the
-     Server's current key of an algorithm this host computes (confirm it with
-     the operator), or run on a host whose runtime computes the algorithm.
+     and only signatures over data are assumed. With no such pin (none, one
+     that names no key in the input, or only one of an algorithm this host
+     refused) the key statements this host could not check are assumed too,
+     so a forgery reads the same: pin the Server's current key of an
+     algorithm this host computes (confirm it with the operator), or run on
+     a host whose runtime computes the algorithm.
      Nothing was verified either way. Anything else failing is 1, and so is a
      check under a key of a type this verifier cannot compute, which the
      input alone asserts.
