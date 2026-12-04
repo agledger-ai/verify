@@ -317,8 +317,9 @@ Options:
                               briefly after rotating because its process had
                               not restarted. Applies to a dump directory and
                               to an /audit-export file.
-  --agent-keys                Path to a JSON file holding the Ed25519 public
-                              keys of agent certs: a JWK, a list of JWKs, or a
+  --agent-keys                Path to a JSON file holding the public keys of
+                              agent certs (ML-DSA-87, ML-DSA-65 or P-384; Ed25519
+                              for a cert issued before Server 4.0.0): a JWK, a list of JWKs, or a
                               {keys:[...]} JWK Set. An entry may wrap its key
                               as {publicKeyJwk:{...}}. Each is the
                               publicKeyJwk an agent sent at cert exchange (also
@@ -1228,7 +1229,7 @@ function unwrapKeys(raw: unknown): Record<string, string> | ReadonlyArray<Suppli
 }
 
 const AGENT_KEYS_SHAPE =
-  'The --agent-keys file must hold Ed25519 public-key JWKs ({"kty":"OKP","crv":"Ed25519","x":"<base64url>"}): one JWK, a list of them, or a {"keys":[...]} JWK Set, where an entry may wrap its key as {"publicKeyJwk":{...}}.';
+  'The --agent-keys file must hold agent cert key JWKs ({"kty":"AKP","alg":"ML-DSA-87","pub":"..."}, {"kty":"EC","crv":"P-384","x":"...","y":"..."}, or for a cert issued before Server 4.0.0 {"kty":"OKP","crv":"Ed25519","x":"..."}): one JWK, a list of them, or a {"keys":[...]} JWK Set, where an entry may wrap its key as {"publicKeyJwk":{...}}.';
 
 /**
  * Read an `--agent-keys` file into a list of JWKs, or return the usage-error

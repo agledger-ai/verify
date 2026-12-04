@@ -274,12 +274,12 @@ describe('a malformed --agent-keys file is a usage error, in both modes', () => 
     ['an empty list', () => writeJson('empty.json', []), /holds no keys/],
     ['an empty JWK Set', () => writeJson('empty-set.json', { keys: [] }), /holds no keys/],
     [
-      'a non-Ed25519 JWK',
+      'a JWK that is not an agent cert key',
       () => writeJson('ec.json', [JWK, { kty: 'EC', crv: 'P-256', x: 'a', y: 'b' }]),
-      /entry 1 is not an Ed25519 public-key JWK/,
+      /entry 1 is not an agent cert key JWK/,
     ],
-    ['an SPKI string', () => writeJson('spki.json', ['MCowBQYDK2VwAyEA']), /entry 0 is not an Ed25519/],
-    ['a short x', () => writeJson('short.json', { ...JWK, x: 'AAAA' }), /entry 0 is not an Ed25519/],
+    ['an SPKI string', () => writeJson('spki.json', ['MCowBQYDK2VwAyEA']), /entry 0 is not an agent cert key JWK/],
+    ['a short x', () => writeJson('short.json', { ...JWK, x: 'AAAA' }), /entry 0 is not an agent cert key JWK/],
   ];
 
   for (const target of [EXPORT, DUMP]) {

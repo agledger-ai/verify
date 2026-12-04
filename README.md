@@ -342,12 +342,17 @@ agledger-verify export.json --agent-keys agent-keys.json
 They come from the agent: the `publicKeyJwk` it sent to
 `POST /v1/auth/oidc/cert`, which is also the `cnf.jwk` claim inside the
 `certJws` it got back. On a dump they are used beside the keys the dump
-signs. The file holds one Ed25519 JWK, a list of them, or a
+signs. A cert key is ML-DSA-87, ML-DSA-65 or P-384, or Ed25519 for a cert
+issued before Server 4.0.0. The file holds one JWK, a list of them, or a
 `{"keys": [...]}` JWK Set, and any entry may wrap its key as
 `{"publicKeyJwk": {...}}`:
 
 ```json
-[{ "publicKeyJwk": { "kty": "OKP", "crv": "Ed25519", "x": "BKOgK3KibE8BZH8SXTX9dmAXcwgocTMHIv-R_eRB2lo" } }]
+[
+  { "publicKeyJwk": { "kty": "EC", "crv": "P-384", "x": "qc7r...", "y": "Xk2f..." } },
+  { "publicKeyJwk": { "kty": "AKP", "alg": "ML-DSA-87", "pub": "mV3t..." } },
+  { "publicKeyJwk": { "kty": "OKP", "crv": "Ed25519", "x": "BKOgK3KibE8BZH8SXTX9dmAXcwgocTMHIv-R_eRB2lo" } }
+]
 ```
 
 A key is matched to an entry only through the thumbprint that entry signed, so
@@ -364,7 +369,7 @@ is reported as not run and no verdict changes. The text line reads `all
 re-verified` only when every agent signature on the chain was; otherwise it
 says how many were NOT verified and why, including when none of the supplied
 keys matches a sealed cert thumbprint. A file that holds no keys, or
-anything that is not an Ed25519 JWK, is exit `2`.
+anything that is not an agent cert key JWK, is exit `2`.
 
 ## Library
 

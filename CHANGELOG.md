@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Dumps and exports from a Server that signs entries in batches.** A dump's `vault_batch_heads.ndjson` and `vault_batch_leaves.ndjson` are read when present, and an entry that carries the batch marker is verified through its leaf and the signed head (verify-core's `BATCH_UNATTESTED`, `BATCH_LEAF_MISMATCH` and `BATCH_HEAD_INVALID`). The report gains `vault.batchedEntries`, `vault.pendingEntries` and `vault.batchHeadCount`, and the text report a `batched` line. An `/audit-export` file reports `batched` and `pending` on its signature coverage line. New exports: `DumpBatches`, `batchChainKey`, `BATCH_FILENAMES`, `streamBatchLeaves`, and the `BatchHeadDump` and `BatchLeafDump` row types. `Dump` gains optional `batchHeads` and `batchLeaves`, and `verifyVaultChains` an optional fifth argument.
 - **`--federation-key` takes an ML-DSA-87 or ES384 key**, and a sealed peer message or key-history statement signed by one verifies in the base64url form a Server from 4.0.0 writes. Ed25519 keys verify as before, for messages an earlier Server sealed.
 - **ML-DSA and ES384 vault keys** verify, through verify-core.
+- **`--agent-keys` takes ML-DSA-87, ML-DSA-65 and P-384 cert keys** (`{"kty":"AKP","alg","pub"}` and `{"kty":"EC","crv":"P-384","x","y"}`), and a dump's own `EPHEMERAL_CERT_ISSUED` entries supply keys of those forms too. An agent signature is verified under its cert key's own algorithm. Ed25519 cert keys verify as before.
 
 ## [2.3.0] - 2026-12-03
 

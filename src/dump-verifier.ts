@@ -71,8 +71,8 @@ import {
   describeUnsupportedAlgorithm,
   distrustAccounts,
   earliestKeyActivation,
-  ed25519JwkThumbprint,
-  ed25519JwkToSpki,
+  agentJwkThumbprint,
+  agentJwkToSpki,
   extractKid,
   keyStatementFromDumpRow,
   orgReadLeafHash,
@@ -120,7 +120,7 @@ import { IssuerContinuity } from './issuer-continuity.js';
 /** Options for the vault-chain walk. */
 export interface VaultChainOptions {
   /**
-   * Ed25519 public keys of agent ephemeral certs, as JWKs: the `publicKeyJwk`
+   * Public keys of agent ephemeral certs, as JWKs: the `publicKeyJwk`
    * an agent sent to `POST /v1/auth/oidc/cert`, also the `cnf.jwk` claim inside
    * the `certJws`. Needed for certs the dump does not sign a key for: every
    * cert on an org-scoped dump (which leaves out the platform-ops chain), and
@@ -131,7 +131,7 @@ export interface VaultChainOptions {
    * re-verified offline; one that does not verify fails
    * `CHAIN_AGENT_SIGNATURE_INVALID`. A key is matched only through the
    * thumbprint the entry signed, so a key for another cert matches nothing.
-   * Anything that is not an Ed25519 JWK throws `TypeError`.
+   * Anything that is not an agent cert key JWK throws `TypeError`.
    */
   agentKeys?: ReadonlyArray<AgentPublicKeyJwk>;
   /**
@@ -307,7 +307,7 @@ const CERT_ISSUED = 'EPHEMERAL_CERT_ISSUED';
  * checkpoints included, and reads only entries whose vault signature checked
  * `ok`, so every key taken is one the Server signed and nobody changed since.
  * The key is read from the signed predicate, not the row copy. It is filed
- * under its own RFC 7638 thumbprint, which is how a sealed agent signature
+ * under its own JWK thumbprint, which is how a sealed agent signature
  * names its cert, so a key can only ever check the signatures made under it.
  */
 function harvestCertKeys(
@@ -326,8 +326,8 @@ function harvestCertKeys(
       payload !== null && typeof payload === 'object' && !Array.isArray(payload)
         ? (payload as Record<string, unknown>)['publicKeyJwk']
         : undefined;
-    const thumbprint = ed25519JwkThumbprint(jwk);
-    const spki = ed25519JwkToSpki(jwk);
+    const thumbprint = agentJwkThumbprint(jwk);
+    const spki = agentJwkToSpki(jwk);
     if (thumbprint === null || spki === null || registry.has(thumbprint)) return;
     registry.set(thumbprint, spki);
     added++;
