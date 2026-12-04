@@ -63,6 +63,6 @@ export function verifyDumpStreaming(
     keys,
     () => verifyDumpStreaming(dumpDir, filenames, withoutPin(options)).ok,
     (trustAnchors) => verifyDumpStreaming(dumpDir, filenames, { ...options, trustAnchors }).ok,
-    (statements) => verifyAsIfHostComputed(() => verifyDumpStreaming(dumpDir, filenames, options).ok, { statements }),
+    (statements) => verifyAsIfHostComputed(() => verifyDumpStreaming(dumpDir, filenames, options), { statements }),
   );
 }

@@ -26,3 +26,7 @@ vi.mock('node:crypto', async () => {
 const { verifyDump } = await import('../src/dump-verifier.js');
 const { fipsRouteDumpProperty } = await import('./fips-route-dump-property.js');
 fipsRouteDumpProperty(verifyDump);
+
+const { loadDump } = await import('../src/loader.js');
+const { dumpCorpusProperty } = await import('./dump-corpus-property.js');
+dumpCorpusProperty(verifyDump, loadDump);

@@ -1416,7 +1416,7 @@ export function assembleReport(
   keys: DumpKeyTrust,
   passesUnpinned?: () => boolean,
   passesPinnedOn?: (trustAnchors: string[]) => boolean,
-  passesIfComputed?: (statements: boolean) => boolean,
+  passesIfComputed?: (statements: boolean) => VerifyReport,
 ): VerifyReport {
   // Under a walk every key a vault signature verifies against is anchored, so
   // the signed entries are the anchored signatures; with none, the pin proves
@@ -1446,10 +1446,22 @@ export function assembleReport(
   // this host computed: that rerun assumes no key statement.
   const anchorKeys = [...keys.registry.values()].map((k) => k.spkiBase64);
   const computableAnchor = (): boolean => hasComputableAnchor(keys.anchors ?? [], anchorKeys);
+  // The rerun's own report, when it ran: on a failed dump its first break is
+  // one the host's refusals do not explain, by construction. A read log stops
+  // at its first leaf this host could not check, so the break behind it is
+  // reached only there.
+  let rerun: VerifyReport | null = null;
   const verdict: Verdict = isVerifyingAsIfHostComputed()
     ? (failed ? 'failed' : 'unanchored')
     : unverifiableVerdict(
-      { valid: !failed, uncomputable: { count: uncomputableCount, algorithms }, passesIfComputed: () => passesIfComputed?.(!computableAnchor()) ?? false },
+      {
+        valid: !failed,
+        uncomputable: { count: uncomputableCount, algorithms },
+        passesIfComputed: () => {
+          rerun = passesIfComputed?.(!computableAnchor()) ?? null;
+          return rerun?.ok ?? false;
+        },
+      },
       () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
     );
   const findingAsFailure = (f: KeyTrustReport['findings'][number]): Failure => ({
@@ -1460,11 +1472,15 @@ export function assembleReport(
   // Key-statement findings are never could-not-compute: a statement this host
   // refused is unverifiable, not a finding.
   const firstFinding = keyTrust.findings[0];
+  const rerunBreak = (): Failure | null => {
+    const b = rerun?.brokenAt ?? null;
+    return b !== null && b.code !== 'CHAIN_UNSUPPORTED_ALGORITHM' ? b : null;
+  };
   const brokenAt = !failed
     ? null
     : verdict === 'failed'
       ? vault.firstRefutation ?? orgAdminReads.firstRefutation ?? (firstFinding === undefined ? null : findingAsFailure(firstFinding))
-        ?? vault.firstFailure ?? orgAdminReads.firstFailure
+        ?? rerunBreak() ?? vault.firstFailure ?? orgAdminReads.firstFailure
       : vault.firstFailure ?? orgAdminReads.firstFailure ?? (keyTrust.findings[0] === undefined ? null : findingAsFailure(keyTrust.findings[0]));
   return {
     ok: !failed,
@@ -1512,7 +1528,7 @@ export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyR
     keys,
     () => verifyDump(dump, withoutPin(options)).ok,
     (trustAnchors) => verifyDump(dump, { ...options, trustAnchors }).ok,
-    (statements) => verifyAsIfHostComputed(() => verifyDump(dump, options).ok, { statements }),
+    (statements) => verifyAsIfHostComputed(() => verifyDump(dump, options), { statements }),
   );
 }
 

@@ -326,3 +326,8 @@ describe('checks that need no computation read the same on a host that refuses E
 // The FIPS-route dump rows under this file's verify() refusal.
 const { fipsRouteDumpProperty } = await import('./fips-route-dump-property.js');
 fipsRouteDumpProperty(verifyDump);
+
+// Every dump fixture under this file's verify() refusal.
+const { loadDump: loadDumpDir } = await import('../src/loader.js');
+const { dumpCorpusProperty } = await import('./dump-corpus-property.js');
+dumpCorpusProperty(verifyDump, loadDumpDir);
