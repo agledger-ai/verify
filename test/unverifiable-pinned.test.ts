@@ -46,7 +46,7 @@ vi.mock('@agledger/verify-core', async () => {
 });
 
 const { generateKeyPairSync } = await import('node:crypto');
-const { runCli, EXIT_UNVERIFIABLE, EXIT_VERIFICATION_FAILED } = await import('../src/cli.js');
+const { runCli, formatDumpReportText, EXIT_UNVERIFIABLE, EXIT_VERIFICATION_FAILED } = await import('../src/cli.js');
 const { verifyDump } = await import('../src/dump-verifier.js');
 const { buildHappyDump, buildKeyStatement, generateKey, pinOf, signingKeyDump } = await import('./fixtures.js');
 type VerifyReport = import('../src/types.js').VerifyReport;
@@ -161,5 +161,9 @@ describe('a dump whose key statements this host cannot compute', () => {
     expect(report.verdict).toBe('failed');
     expect(report.vault.failures[0]?.code).toBe('CHAIN_UNSUPPORTED_ALGORITHM');
     expect(report.brokenAt?.code).toBe('CHAIN_HASH_MISMATCH');
+    // The message already says where; the line does not say it twice.
+    const line = formatDumpReportText(report).split('\n').find((l) => l.startsWith('  broken at: '));
+    expect(line).toMatch(/^ {2}broken at: \[CHAIN_HASH_MISMATCH\] Record \S+ pos \d+: /);
+    expect(line?.match(/ pos \d+: /g)).toHaveLength(1);
   });
 });

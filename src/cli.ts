@@ -801,7 +801,7 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   if (report.brokenAt !== null) {
     const b = report.brokenAt;
     const where = [b.scopeId, b.position === undefined ? undefined : `pos ${b.position}`, b.leafIndex === undefined ? undefined : `leaf ${b.leafIndex}`].filter((x) => x !== undefined).join(' ');
-    lines.push(`  broken at: [${b.code}] ${where === '' ? '' : `${where}: `}${b.message}${mark !== null && b.code !== UNSUPPORTED ? ` (${mark})` : ''}`);
+    lines.push(`  broken at: [${b.code}] ${where === '' || b.message.includes(`${where}: `) ? '' : `${where}: `}${b.message}${mark !== null && b.code !== UNSUPPORTED ? ` (${mark})` : ''}`);
   }
   lines.push('');
   lines.push('key anchoring');
