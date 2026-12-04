@@ -15,8 +15,9 @@ is verify-core's too.
 
 ## Why
 
-The Server signs every state transition (Ed25519 by default, ES256 behind
-the server-side opt-in). A customer's auditor
+The Server signs every state transition under its vault key (ML-DSA-87 by
+default, ES384 on a FIPS host; Ed25519 and ES256 on entries an earlier Server
+wrote). A customer's auditor
 needs an independent verifier that does not trust the Server. A report the
 Server produces about itself rests on the Server being sound. This package
 runs no Server code: it reads a dump the operator exports from the Server and
@@ -409,8 +410,10 @@ peer on the chain entry it writes for it (`payload.wire` on its
 key, the hub ids, the body hash, the timestamp, the nonce and the signature.
 Every sealed message is held to its body hash and to the entry that carries
 it on every run. To also check what the peer asserted, pass the peer's
-federation key, which its operator gives you (base64 SPKI DER, or base64 of
-the raw 32 bytes the handshake registered), once per peer:
+federation key, which its operator gives you, once per peer. The key is
+ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key of a Server before
+4.0.0 (base64 SPKI DER, or base64 of the raw 32 bytes the handshake
+registered):
 
 ```bash
 agledger-verify ./dump --federation-key hub-b=MCowBQYDK2VwAyEA...
@@ -445,7 +448,9 @@ caller need not add a second dependency.
 - **`audit_vault` per-record chain** (via `verify-core`): chain_position
   monotonicity, payload_hash = sha256(cose_sign1), previous_hash linkage, the
   signed COSE protected-header chain-claim cross-check, the envelope
-  signature (Ed25519 or ES256, dispatched from the trusted key material),
+  signature (ML-DSA, ES384, ES256 or Ed25519, dispatched from the trusted key
+  material), or for an entry signed in a batch its inclusion proof and the
+  signed batch head,
   plus the input-gated checks: binding-integrity
   (`CHAIN_PAYLOAD_BINDING_MISMATCH`, which also holds a row copy of
   `on_behalf_of` or `traceparent` to the value the entry signed), OIDC-actor
@@ -559,6 +564,19 @@ JSON object per line:
 | `vault_key_statements.ndjson` | Signed key statements (genesis, succession, closure) with their write time. |
 | `org_admin_reads.ndjson` | Admin cross-party read log. |
 | `org_admin_reads_checkpoints.ndjson` | Signed-tree-head envelopes over the read log. |
+| `vault_batch_heads.ndjson` | Signed batch heads. Only from a Server that signs entries in batches; read when present. |
+| `vault_batch_leaves.ndjson` | One leaf per batched entry, with its inclusion path to a head. Read when present. |
+
+An entry signed in a batch carries a marker in its signed header and no
+signature of its own. It is verified through its leaf (the chain, the
+position and the entry hash, proved into the head's Merkle root) and the head,
+which is held to its key like an entry. A leaf that does not reach the signed
+root is `BATCH_LEAF_MISMATCH`, a head that does not hold is
+`BATCH_HEAD_INVALID`, and a marked entry with no leaf is `BATCH_UNATTESTED`,
+so a dump with the two files removed fails. The one exception is an entry
+written within 300 seconds before the newest head in the dump: the Server has
+not covered it yet, the report counts it as not yet covered, and it is not
+counted as verified. Take the dump again to get its leaf.
 
 All timestamps are ISO-8601. Bigints are serialized as JS numbers.
 

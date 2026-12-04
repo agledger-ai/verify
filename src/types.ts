@@ -27,6 +27,7 @@ import type {
   KeyTrustReport,
   OptionalCheck,
 } from '@agledger/verify-core';
+import type { BatchHeadDump, BatchLeafDump } from './batches.js';
 
 /**
  * Every code this verifier reports. It is the shared `@agledger/verify-core`
@@ -188,6 +189,10 @@ export interface Dump {
   keyStatements: KeyStatementDump[];
   orgAdminReads: OrgAdminReadDump[];
   orgAdminReadsCheckpoints: OrgAdminReadsCheckpointDump[];
+  /** vault_batch_heads.ndjson; absent or empty on a dump from a Server that signs every entry itself. */
+  batchHeads?: BatchHeadDump[];
+  /** vault_batch_leaves.ndjson; one row per batched entry in the dump. */
+  batchLeaves?: BatchLeafDump[];
 }
 
 export interface Failure {
@@ -278,6 +283,16 @@ export interface VaultChainsReport {
    * `no_anchored_signature` and a pass is `unanchored`.
    */
   signedEntries: number;
+  /** How many of `signedEntries` carry no signature of their own and verified through a signed batch head. */
+  batchedEntries: number;
+  /**
+   * Batched entries no head in the dump covers yet, each written within 300
+   * seconds before the newest head. Not verified, and not counted in
+   * `signedEntries`; a dump taken again later carries their leaves.
+   */
+  pendingEntries: number;
+  /** Rows in vault_batch_heads.ndjson. */
+  batchHeadCount: number;
   /**
    * Cert public keys taken from the dump itself: the `publicKeyJwk` each
    * `EPHEMERAL_CERT_ISSUED` entry signs on the platform-ops chain, counted

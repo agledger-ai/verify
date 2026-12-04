@@ -96,11 +96,11 @@ describe('parseArgs --federation-key', () => {
 
 describe('parseFederationKeys', () => {
   const spki = 'MCowBQYDK2VwAyEA' + 'A'.repeat(43) + '=';
-  it('maps hub ids to keys and refuses what is not <hubId>=<Ed25519 key>', () => {
+  it('maps hub ids to keys and refuses what is not <hubId>=<federation key>', () => {
     expect(parseFederationKeys(['hub-b=' + spki])).toEqual([{ hubId: 'hub-b', publicKey: spki }]);
     expect(parseFederationKeys(['hub-b'])).toMatch(/Invalid --federation-key "hub-b"/);
     expect(parseFederationKeys(['=' + spki])).toMatch(/Invalid --federation-key/);
-    expect(parseFederationKeys(['hub-b=not-a-key'])).toMatch(/hub hub-b: the key is not an Ed25519 public key/);
+    expect(parseFederationKeys(['hub-b=not-a-key'])).toMatch(/hub hub-b: the key is not a federation public key/);
     // A hub named twice pins two keys (a key no succession links to the first).
     expect(parseFederationKeys(['hub-b=' + spki, 'hub-b=' + spki])).toHaveLength(2);
   });
@@ -108,7 +108,7 @@ describe('parseFederationKeys', () => {
   it('is refused by the CLI before any verification, and an export with no sealed message counts none', () => {
     const bad = runCli([EXPORT, '--federation-key', 'hub-b=nope', '-f', 'json']);
     expect(bad.exitCode).toBe(EXIT_CANNOT_VERIFY);
-    expect(bad.stdout).toContain('not an Ed25519 public key');
+    expect(bad.stdout).toContain('not a federation public key');
     const r = runCli([EXPORT, '--federation-key', 'hub-b=' + spki, '-f', 'json']);
     expect(r.exitCode).toBe(EXIT_OK);
     const out = json<ExportJson & { federationWire: { present: number; verified: number; failed: number; afterRetirement: number } }>(r.stdout);

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **Dumps and exports from a Server that signs entries in batches.** A dump's `vault_batch_heads.ndjson` and `vault_batch_leaves.ndjson` are read when present, and an entry that carries the batch marker is verified through its leaf and the signed head (verify-core's `BATCH_UNATTESTED`, `BATCH_LEAF_MISMATCH` and `BATCH_HEAD_INVALID`). The report gains `vault.batchedEntries`, `vault.pendingEntries` and `vault.batchHeadCount`, and the text report a `batched` line. An `/audit-export` file reports `batched` and `pending` on its signature coverage line. New exports: `DumpBatches`, `batchChainKey`, `BATCH_FILENAMES`, `streamBatchLeaves`, and the `BatchHeadDump` and `BatchLeafDump` row types. `Dump` gains optional `batchHeads` and `batchLeaves`, and `verifyVaultChains` an optional fifth argument.
+- **`--federation-key` takes an ML-DSA-87 or ES384 key**, and a sealed peer message or key-history statement signed by one verifies in the base64url form a Server from 4.0.0 writes. Ed25519 keys verify as before, for messages an earlier Server sealed.
+- **ML-DSA and ES384 vault keys** verify, through verify-core.
+
 ## [2.3.0] - 2026-12-03
 
 Reads the exports and dumps of AGLedger Server 3.1.0. An embedded checkpoint and an announced issuer change appear only in a 3.1.0 Server's output; exports and dumps from a Server 2.0 or later verify as before.

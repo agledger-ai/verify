@@ -4,7 +4,9 @@ export {
   streamVaultEntries,
   readLines,
   DumpReadError,
+  BATCH_FILENAMES,
   DEFAULT_FILENAMES,
+  streamBatchLeaves,
 } from './loader.js';
 export type { DumpFiles } from './loader.js';
 export {
@@ -20,6 +22,8 @@ export type { DumpKeyTrust, KeyTrustOptions, VaultChainOptions, VerifyDumpOption
 // Streams audit_vault.ndjson instead of materializing it. Prefer this over
 // verifyDump(loadDump(dir)) for anything larger than a demo vault.
 export { verifyDumpStreaming } from './verify-dir.js';
+export { DumpBatches, batchChainKey } from './batches.js';
+export type { BatchHeadDump, BatchLeafDump } from './batches.js';
 export type {
   AccountedReadLogEntry,
   Dump,

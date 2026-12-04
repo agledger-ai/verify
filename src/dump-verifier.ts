@@ -114,6 +114,7 @@ import type {
   VaultEntryDump,
   VerifyReport,
 } from './types.js';
+import { DumpBatches, batchChainKey } from './batches.js';
 import { IssuerContinuity } from './issuer-continuity.js';
 
 /** Options for the vault-chain walk. */
@@ -135,14 +136,15 @@ export interface VaultChainOptions {
   agentKeys?: ReadonlyArray<AgentPublicKeyJwk>;
   /**
    * Federation keys of the Servers this one peers with, keyed by hub id:
-   * `{ [hubId]: publicKey }` or `[{ hubId, publicKey }]`, each as base64 SPKI
-   * DER or base64 of the raw 32 bytes, as the peer registered it at
-   * handshake. Take them from the peer's operator, not from this Server. A
+   * `{ [hubId]: publicKey }` or `[{ hubId, publicKey }]`, each as the peer
+   * registered it at handshake: ML-DSA-87 or ES384 as base64 SPKI DER, or the
+   * Ed25519 key of a Server before 4.0.0 (base64 SPKI DER, or base64 of the
+   * raw 32 bytes). Take them from the peer's operator, not from this Server. A
    * receiving Server's FEDERATION_* entries seal the peer's message as the
    * peer signed it (`payload.wire`); every sealed message is held to its body
    * hash and to its entry, and one from a hub listed here also has its
    * signature re-verified under that key (`CHAIN_FEDERATION_WIRE_INVALID` on
-   * failure). Anything that is not an Ed25519 key throws `TypeError`.
+   * failure). Anything that is not a federation key throws `TypeError`.
    */
   federationKeys?: Readonly<Record<string, string>> | ReadonlyArray<FederationKeyEntry>;
   /**
@@ -519,9 +521,13 @@ function chainLabel(chainKey: string): string {
 
 /** Adapt a dump vault row into the verify-core normalized entry shape, carrying
  *  the dump-only inputs (binding, oidcActor, actorAttribution, createdAt). */
-function toNormalizedEntry(scopeId: string, e: VaultEntryDump): NormalizedEntry {
+function toNormalizedEntry(scopeId: string, e: VaultEntryDump, batches: DumpBatches): NormalizedEntry {
   return {
     scopeId,
+    // A batch leaf hashes the chain's uuid, which for a schema chain is not
+    // the key its rows are grouped under.
+    batchChainKey: batchChainKey(scopeId),
+    batch: batches.proofFor(scopeId, e.chain_position),
     chainPosition: e.chain_position,
     payloadHash: e.payload_hash,
     previousHash: e.previous_hash,
@@ -759,6 +765,7 @@ export function verifyVaultChains(
   checkpoints: readonly VaultCheckpointDump[],
   keys: DumpKeyTrust,
   options: VaultChainOptions = {},
+  batches: DumpBatches = new DumpBatches([], [], keys.registry),
 ): VaultChainsReport {
   const failures = new FailureSink();
   const accounted = new CappedSink<AccountedEntry>();
@@ -792,6 +799,8 @@ export function verifyVaultChains(
   const agentSignatures = { present: 0, verified: 0 };
   const federationWire = { present: 0, verified: 0, failed: 0, afterRetirement: 0 };
   let signedEntries = 0;
+  let batchedEntries = 0;
+  let pendingEntries = 0;
 
   const checkpointsByChain = new Map<string, VaultCheckpointDump[]>();
   for (const cp of checkpoints) {
@@ -826,6 +835,9 @@ export function verifyVaultChains(
     federationWire,
     certKeysFromChain,
     signedEntries,
+    batchedEntries,
+    pendingEntries,
+    batchHeadCount: batches.headCount,
   });
 
   const closeChain = (chainKey: string): void => {
@@ -835,7 +847,8 @@ export function verifyVaultChains(
     closed.add(chainKey);
     chainCount++;
     byIntegerColumn(chain, (r) => r.chain_position);
-    const normalized = chain.map((e) => toNormalizedEntry(chainKey, e));
+    const normalized = chain.map((e) => toNormalizedEntry(chainKey, e, batches));
+    batches.release(chainKey);
     // `signingSince` is passed rather than left for the core to derive from
     // `keyRegistry`, so it is the same instant the checkpoint pass uses.
     const result = verifyChain(normalized, keyRegistry, {
@@ -843,11 +856,15 @@ export function verifyVaultChains(
       federationKeys,
       signingSince,
       allowAfterRetirement: options.allowAfterRetirement,
+      batchHeads: batches.heads,
+      batchPendingSince: batches.pendingSince,
     });
     for (const check of Object.keys(optionalChecks) as OptionalCheck[]) {
       if (result.optionalChecks[check] === 'applied') optionalChecks[check] = 'applied';
     }
     signedEntries += result.signatureCoverage.signed;
+    batchedEntries += result.signatureCoverage.batched;
+    pendingEntries += result.signatureCoverage.pending;
     agentSignatures.present += result.agentSignatures.present;
     agentSignatures.verified += result.agentSignatures.verified;
     federationWire.present += result.federationWire.present;
@@ -1344,7 +1361,7 @@ export function verifyDump(dump: Dump, options: VerifyDumpOptions = {}): VerifyR
   assertDumpOptions('verifyDump', options);
   const keys = walkDumpKeys(dump.signingKeys, dump.keyStatements, options);
   return assembleReport(
-    verifyVaultChains(dump.vaultEntries, dump.vaultCheckpoints, keys, options),
+    verifyVaultChains(dump.vaultEntries, dump.vaultCheckpoints, keys, options, new DumpBatches(dump.batchHeads ?? [], dump.batchLeaves ?? [], keys.registry)),
     verifyOrgAdminReadsChains(dump.orgAdminReads, dump.orgAdminReadsCheckpoints, keys),
     keys,
     () => verifyDump(dump, withoutPin(options)).ok,

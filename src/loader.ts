@@ -20,9 +20,10 @@
  * the CLI uses) when the vault is large: that path holds one chain group at a
  * time.
  */
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import { join } from 'node:path';
+import type { BatchHeadDump, BatchLeafDump } from './batches.js';
 import type {
   Dump,
   KeyStatementDump,
@@ -46,6 +47,16 @@ export interface DumpFiles {
   orgAdminReads: string;
   /** Required. */
   orgAdminReadsCheckpoints: string;
+  /**
+   * Read when present: the signed batch heads of a Server on the batched
+   * signing cadence. Defaults to `vault_batch_heads.ndjson`.
+   */
+  batchHeads?: string;
+  /**
+   * Read when present: one leaf, with its inclusion path, per batched entry
+   * in the dump. Defaults to `vault_batch_leaves.ndjson`.
+   */
+  batchLeaves?: string;
 }
 
 export const DEFAULT_FILENAMES: DumpFiles = {
@@ -56,6 +67,15 @@ export const DEFAULT_FILENAMES: DumpFiles = {
   orgAdminReads: 'org_admin_reads.ndjson',
   orgAdminReadsCheckpoints: 'org_admin_reads_checkpoints.ndjson',
 };
+
+/**
+ * The two files only a Server on the batched signing cadence writes. Kept out
+ * of `DEFAULT_FILENAMES`, which lists the files every dump has.
+ */
+export const BATCH_FILENAMES = {
+  batchHeads: 'vault_batch_heads.ndjson',
+  batchLeaves: 'vault_batch_leaves.ndjson',
+} as const;
 
 /**
  * Raised when a dump cannot be read or parsed at all, as opposed to a dump that
@@ -157,8 +177,29 @@ export function* streamVaultEntries(
   }
 }
 
+/** The path of a file a dump may leave out, or null when the dump has none. */
+function optionalFile(dumpDir: string, name: string): string | null {
+  const path = join(dumpDir, name);
+  return existsSync(path) ? path : null;
+}
+
 /**
- * Load every companion file except the vault entries. Each is bounded by
+ * Stream `vault_batch_leaves.ndjson` one parsed row at a time, or nothing
+ * when the dump has no such file (a Server that signs every entry itself).
+ */
+export function* streamBatchLeaves(
+  dumpDir: string,
+  filenames: DumpFiles = DEFAULT_FILENAMES,
+): Generator<BatchLeafDump> {
+  const path = optionalFile(dumpDir, filenames.batchLeaves ?? BATCH_FILENAMES.batchLeaves);
+  if (path === null) return;
+  for (const [line, lineNumber] of readLines(path)) {
+    yield parseLine<BatchLeafDump>(line, lineNumber, path);
+  }
+}
+
+/**
+ * Load every companion file except the vault entries and the batch leaves. Each is bounded by
  * something small (checkpoint interval, key rotations and their statements,
  * admin cross-party reads), and the checkpoint, Merkle and trust passes need
  * them all in memory anyway.
@@ -166,8 +207,10 @@ export function* streamVaultEntries(
 export function loadCompanions(
   dumpDir: string,
   filenames: DumpFiles = DEFAULT_FILENAMES,
-): Omit<Dump, 'vaultEntries'> {
+): Omit<Dump, 'vaultEntries' | 'batchLeaves'> {
+  const batchHeads = optionalFile(dumpDir, filenames.batchHeads ?? BATCH_FILENAMES.batchHeads);
   return {
+    batchHeads: batchHeads === null ? [] : readNdjson<BatchHeadDump>(batchHeads),
     vaultCheckpoints: readNdjson<VaultCheckpointDump>(join(dumpDir, filenames.vaultCheckpoints)),
     signingKeys: readNdjson<SigningKeyDump>(join(dumpDir, filenames.signingKeys)),
     keyStatements: readNdjson<KeyStatementDump>(join(dumpDir, filenames.keyStatements)),
@@ -182,5 +225,6 @@ export function loadDump(dumpDir: string, filenames: DumpFiles = DEFAULT_FILENAM
   return {
     vaultEntries: readNdjson<VaultEntryDump>(join(dumpDir, filenames.vaultEntries)),
     ...loadCompanions(dumpDir, filenames),
+    batchLeaves: [...streamBatchLeaves(dumpDir, filenames)],
   };
 }

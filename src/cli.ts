@@ -278,9 +278,10 @@ Options:
                               with the Server's operator.
   --report-format, -f         Output format. Default: text.
   --federation-key            <hubId>=<key>: a peer Server's federation key,
-                              as its operator gives it (base64 SPKI DER, or
-                              base64 of the raw 32 bytes, the form the
-                              handshake registered). Repeat it once per peer.
+                              as its operator gives it: ML-DSA-87 or ES384 as
+                              base64 SPKI DER, or the Ed25519 key of a Server
+                              before 4.0.0 (base64 SPKI DER, or base64 of the
+                              raw 32 bytes). Repeat it once per peer.
                               A receiving Server seals each peer message it
                               accepts on the chain entry it writes
                               (payload.wire), as the peer signed it. Every
@@ -383,6 +384,14 @@ A dump directory must contain:
   org_admin_reads.ndjson
   org_admin_reads_checkpoints.ndjson
 
+A dump from a Server that signs entries in batches also carries, and the
+verifier reads when present:
+  vault_batch_heads.ndjson
+  vault_batch_leaves.ndjson
+An entry signed that way is verified through its leaf and the signed head the
+leaf names. One written after the newest head has no leaf yet: it is reported
+as not yet covered, and is not counted as verified.
+
 audit_vault.ndjson is streamed, so vault size is bounded by disk, not memory.
 
 Exit codes:
@@ -434,6 +443,21 @@ const COUNTED_ON_SOUND_ENTRIES = ', counted on the entries that passed every oth
  * one was. `verified` passed under a key, `failed` failed a check (listed
  * below), and the rest came from a hub with no key, which is not a failure.
  */
+/** The dump report's line for entries signed through batch heads. */
+function batchedSummary(vault: { batchHeadCount: number; batchedEntries: number; pendingEntries: number }): string {
+  const heads = `${vault.batchHeadCount} batch head${vault.batchHeadCount === 1 ? '' : 's'}`;
+  const signed = `${vault.batchedEntries} entr${vault.batchedEntries === 1 ? 'y' : 'ies'} signed through ${heads}`;
+  if (vault.pendingEntries === 0) return signed;
+  return `${signed}; ${vault.pendingEntries} written after the newest head and NOT yet covered by one (not verified: take the dump again to get their leaves)`;
+}
+
+/** What an export's coverage line adds on a Server that signs in batches. */
+function exportBatchedSuffix(coverage: { batched: number; pending: number }): string {
+  if (coverage.batched === 0 && coverage.pending === 0) return '';
+  const pending = coverage.pending === 0 ? '' : ` pending=${coverage.pending} (batched, NOT yet covered by a batch head: export again)`;
+  return ` batched=${coverage.batched}${pending}`;
+}
+
 function federationWireSummary(
   counts: { present: number; verified: number; failed: number; afterRetirement: number },
   keysSupplied: boolean,
@@ -616,6 +640,9 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
   lines.push(
     `  peer msgs   : ${federationWireSummary(report.vault.federationWire, options.federationKeysSupplied ?? false, report.vault.failureCount > 0)}`,
   );
+  if (report.vault.batchHeadCount > 0 || report.vault.batchedEntries > 0 || report.vault.pendingEntries > 0) {
+    lines.push(`  batched     : ${batchedSummary(report.vault)}`);
+  }
   lines.push(`  failures    : ${report.vault.failureCount}`);
   lines.push(...failureLines(report.vault.failures, report.vault.failureCount, '    '));
   if (report.vault.accountedCount > 0) {
@@ -670,7 +697,7 @@ export function formatExportReportText(
   lines.push(`  checkpoint        : ${checkpointSummary(result.checkpointEvidence)}`);
   lines.push(`  receipts          : ${receiptsSummary(result.receipts)}`);
   lines.push(
-    `  signature coverage: signed=${result.signatureCoverage.signed} unsigned=${result.signatureCoverage.unsigned} skipped=${result.signatureCoverage.skipped}`,
+    `  signature coverage: signed=${result.signatureCoverage.signed} unsigned=${result.signatureCoverage.unsigned} skipped=${result.signatureCoverage.skipped}${exportBatchedSuffix(result.signatureCoverage)}`,
   );
   lines.push(
     `  key provenance    : supplied=${result.keyProvenance.supplied} embedded=${result.keyProvenance.embedded}`,
@@ -897,7 +924,7 @@ export function dumpReportWithFlags(report: VerifyReport): VerifyReport {
 }
 
 const FEDERATION_KEY_SHAPE =
-  'Each --federation-key is <hubId>=<key>: the peer\'s hub id, then its Ed25519 federation key as base64 SPKI DER or base64 of the raw 32 bytes, as its operator gives it.';
+  'Each --federation-key is <hubId>=<key>: the peer\'s hub id, then its federation key as its operator gives it: ML-DSA-87 or ES384 as base64 SPKI DER, or the Ed25519 key of a Server before 4.0.0 as base64 SPKI DER or base64 of the raw 32 bytes.';
 
 /**
  * `--federation-key` values into the `[{ hubId, publicKey }]` list verify-core
@@ -913,7 +940,7 @@ export function parseFederationKeys(values: readonly string[]): FederationKeyEnt
     const key = at === -1 ? '' : value.slice(at + 1).trim();
     if (hubId === '' || key === '') return `Invalid --federation-key ${JSON.stringify(value)}: ${FEDERATION_KEY_SHAPE}`;
     if (normalizeFederationKey(key) === null) {
-      return `Invalid --federation-key for hub ${hubId}: the key is not an Ed25519 public key. ${FEDERATION_KEY_SHAPE}`;
+      return `Invalid --federation-key for hub ${hubId}: the key is not a federation public key. ${FEDERATION_KEY_SHAPE}`;
     }
     out.push({ hubId, publicKey: key });
   }
