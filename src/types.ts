@@ -410,7 +410,8 @@ export interface TenantAdminReadsReport {
  *   - `unverifiable`: every failure is a signature under an algorithm this
  *     build supports and this host refused to compute
  *     (CHAIN_UNSUPPORTED_ALGORITHM, cause `host`), and there is at least one.
- *     Nothing was found wrong and nothing was verified; `ok` is false. See
+ *     Nothing was found wrong, and the signatures this host refused were not
+ *     verified; `ok` is false. See
  *     `uncomputable`. A key of a type this build cannot compute (cause
  *     `build`) keeps the verdict `failed`.
  *   - `failed`: any other failure (see `failureCount` on each section and

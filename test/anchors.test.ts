@@ -210,7 +210,9 @@ describe('agledger-verify --anchor-doc, --as-of and --compliance-record', () => 
       const path = write('exp-agree.json', anchorDoc(key, exportSpec()));
       const r = run(file, '--anchor-doc', path);
       expect(r.code).toBe(0);
-      expect(r.stdout).toContain('coverage          : lastEntryPosition, coveredThroughPosition, coverage, uncoveredFromPosition, uncoveredEntries held to the entries');
+      expect(r.stdout).toContain('coverage          : lastEntryPosition, coveredThroughPosition, coverage, uncoveredFromPosition, uncoveredEntries held to the entries (the export embeds no checkpoint)\n');
+      const embedded = run(join(import.meta.dirname, '..', 'testdata', 'conformance', 'anchor', 'agree', 'export.json'));
+      expect(embedded.stdout).toContain('uncoveredEntries held to the entries and the checkpoint\n');
       expect(r.stdout).toMatch(/anchors {11}: 1 document\(s\): agree 1/);
       const json = JSON.parse(run(file, '--anchor-doc', path, '-f', 'json').stdout) as VerifyExportResult;
       expect(json.optionalChecks.anchors).toBe('applied');

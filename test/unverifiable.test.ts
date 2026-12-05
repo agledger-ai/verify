@@ -110,7 +110,7 @@ describe('an /audit-export on a host that cannot compute Ed25519', () => {
     // Unpinned: the key statements this host could not check were assumed, so
     // the headline claims nothing about what was found, and names the ways out.
     expect(flat(text.stdout)).toContain('No trust anchor this host can use was given');
-    expect(flat(text.stdout)).toContain('Nothing was verified: the record is neither verified nor refuted, and this is not a pass.');
+    expect(flat(text.stdout)).toContain('No signature here was verified under an established key: the record is neither verified nor refuted, and this is not a pass.');
     expect(flat(text.stdout)).toContain("pin the Server's current key of an algorithm this host computes (confirm it with the Server's operator), or re-run the verification on a host whose runtime computes Ed25519");
     expect(flat(text.stdout)).not.toMatch(/Nothing was found wrong|with them verified, nothing fails/);
     expect(text.stdout).toMatch(/broken at pos \d+: \[CHAIN_UNSUPPORTED_ALGORITHM\]/);

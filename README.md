@@ -6,12 +6,13 @@ per-record `audit_vault` hash chain, the vault checkpoints, the
 vault key, all read from a static NDJSON dump. No Server, no database, no
 network. It reads dumps and exports from AGLedger Server 2.0 or later.
 
-Built on [`@agledger/verify-core`](https://www.npmjs.com/package/@agledger/verify-core): the per-record (and per-org
-schema-event) hash-chain walk is the same body of logic the SDK `/verify`
-subpath, the CLI, and the MCP server all run. This package adds the
-dump-structural passes the core does not model (checkpoint cross-check, the
-org-admin-reads STH + fork detection) and the full-vault loader. The key walk
-is verify-core's too.
+Built on
+[`@agledger/verify-core`](https://www.npmjs.com/package/@agledger/verify-core):
+the per-record (and per-org schema-event) hash-chain walk is the same body of
+logic the SDK `/verify` subpath, the CLI, and the MCP server all run. This
+package adds the dump-structural passes the core does not model (checkpoint
+cross-check, the org-admin-reads STH + fork detection) and the full-vault
+loader. The key walk is verify-core's too.
 
 ## Why
 
@@ -214,16 +215,17 @@ After a peer changes its federation key, the entries a receiver wrote before
 the change seal the earlier key. Pass the peer's key history (the JSON its
 `GET /.well-known/agledger-federation-keys.json` serves, no auth) with
 `--federation-key-history <file>` beside the `--federation-key` you hold for
-that hub (federation key histories need a Server 2.2 or later on the peer): every key the history links to it through successions both keys
-signed is trusted inside its window. Each message is placed by its sealed
-`wire.timestamp`, which the peer signed and the receiver sealed, never by the
-entry's unsigned `createdAt`, with 300 seconds allowed at each edge of the
-window. A message the peer signed under a key more than that after the key's
-retirement fails `CHAIN_FEDERATION_WIRE_INVALID`. `--allow-after-retirement`
-accepts it and counts it as after retirement, for a peer that kept signing
-briefly after rotating because its process had not restarted. A key the history does not list (one in use before a change
-made with neither predecessor setting) takes a second `--federation-key` for
-the same hub and is trusted on its own.
+that hub: every key the history links to it through successions both keys
+signed is trusted inside its window. A peer serves its key history from Server
+2.2. Each message is placed by its sealed `wire.timestamp`, which the peer
+signed and the receiver sealed, never by the entry's unsigned `createdAt`, with
+300 seconds allowed at each edge of the window. A message the peer signed under
+a key more than that after the key's retirement fails
+`CHAIN_FEDERATION_WIRE_INVALID`. `--allow-after-retirement` accepts it and
+counts it as after retirement, for a peer that kept signing briefly after
+rotating because its process had not restarted. A key the history does not list
+(one in use before a change made with neither predecessor setting) takes a
+second `--federation-key` for the same hub and is trusted on its own.
 
 On an `/audit-export` taken with `?evidence=true`, each inlined evidence body
 (a completion's evidence, a dispute's filed payload) is hashed under RFC 8785
@@ -289,12 +291,13 @@ with a `kind` of `org-read-checkpoint`, `org-read-proof` or `org-read-log`.
 | `4` | Could NOT verify. The input was read, this host refused to compute some of its signatures under algorithms this verifier supports, and it would be valid if the checks this host refused had verified; no entry was refuted. Under a pin this host computes, a key is trusted only through signatures this host computed (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
-`3` is neither: the run found no failure, but you asked for a pin and it did not
-hold. `4` is neither: nothing was found wrong, and nothing was verified, so the
-same input needs a run on another host.
-An audit gate wired to "nonzero means the chain is broken" will otherwise raise
-a tamper alarm over a mistyped path. A gate that needs a trusted verdict reads
-`verdict` from `--report-format json`, or passes `--trust-anchor`.
+`3` is neither: the run found no failure, but you asked for a pin and it did
+not hold. `4` is neither: nothing was found wrong, and the signatures this host
+refused were not verified, so this is not a verified result, and the same input
+needs a run on another host. An audit gate wired to "nonzero means the chain is
+broken" will otherwise raise a tamper alarm over a mistyped path. A gate that
+needs a trusted verdict reads `verdict` from `--report-format json`, or passes
+`--trust-anchor`.
 
 ### Anchoring keys
 
@@ -303,9 +306,9 @@ pinned. The dump carries them in `vault_key_statements.ndjson`: a genesis for
 the install's first key, a succession signed by the old key and the new one at
 each rotation, a closure at each retirement. A database writer can add a key
 row; unless it also holds the private half of a key you trust, it cannot add a
-statement, because every link is a signature it does not hold. Pin the SPKI digest of a vault key taken out of band: the installer
-prints the first key's, and the Server's `signing-key-digest.js` derives one
-from any key you hold.
+statement, because every link is a signature it does not hold. Pin the SPKI
+digest of a vault key taken out of band: the installer prints the first key's,
+and the Server's `signing-key-digest.js` derives one from any key you hold.
 
 ```bash
 agledger-verify ./dump --trust-anchor sha256:15d63684b387235c47fe3a81e3004b928f4ea535236a2c1b47465ce5fdd7ce0e
@@ -330,11 +333,11 @@ under `key anchoring` in the text report and in `keyTrust.findings` in JSON:
 what it is filed under), `KEY_CLOSURE_INVALID` (a retired key with no closure
 that counts, or a closure by a key the walk reaches but does not anchor that
 retires an anchored key earlier, or with force, than any published closure, as
-the Server's scan grades it), and `CHAIN_KEY_WINDOW_DRIFT` (a registry column that differs from
-the signed window). A key reached only through a statement this host cannot
-compute (Ed25519 history on a FIPS host) is `undecided`, and what it signed is
-`CHAIN_UNSUPPORTED_ALGORITHM`, not tamper (see "Verifying on a FIPS-locked
-host").
+the Server's scan grades it), and `CHAIN_KEY_WINDOW_DRIFT` (a registry column
+that differs from the signed window). A key reached only through a statement
+this host cannot compute (Ed25519 history on a FIPS host) is `undecided`, and
+what it signed is `CHAIN_UNSUPPORTED_ALGORITHM`, not tamper (see "Verifying on
+a FIPS-locked host").
 
 When a key has leaked, pass each entry of the operator's
 `VAULT_DISTRUSTED_KEYS` as a `--distrusted-key`: `sha256:<hex>`, optionally
@@ -415,16 +418,17 @@ set aside above the newest one that is not is
 `CHECKPOINT_ACCOUNTED_RUN_EXCEEDED`.
 
 Anything the key signed after that retirement, or under a distrusted key no
-trusted key has retired, still fails. An export file has nothing accounted for: such entries
-and statements fail there, as they do in the Server's export.
+trusted key has retired, still fails. An export file has nothing accounted for:
+such entries and statements fail there, as they do in the Server's export.
 
 A malformed pin or distrusted key, a key named twice, `--distrusted-key`
-without `--trust-anchor`, a pinned key distrusted with no instant, and a
-target that does not exist are each refused with exit `2` before anything is
-read; the library throws `TypeError` for the same inputs, before it reads the
-directory, and for an option `verifyDump` does not read. The Python
-`agledger-verify` package and the `agledger verify` command of `@agledger/cli`
-refuse them with the same words and the same code.
+without `--trust-anchor`, a pinned key distrusted with no instant, and a target
+that does not exist are each refused with exit `2` before anything is read; the
+library throws `TypeError` for the same inputs, before it reads the directory,
+and for an option `verifyDump` does not read. The `agledger-verify` command of
+the Python `agledger` package (`pip install 'agledger[verify]'`) and the
+`agledger verify` command of `@agledger/cli` refuse them with the same words
+and the same code.
 
 Without a pin nothing is anchored. The chains are still checked against the
 dump's own `vault_signing_keys`, so tampering that leaves the keys alone is
@@ -436,8 +440,9 @@ alone would pass too. The report flags it:
   `key anchoring` reads `NOT RUN` (a trusted pass is `[PASS]` and a failure
   `[FAIL]`, each with one line saying what it means);
 - JSON: `ok` is `true`, `verdict` is `"unanchored"` (`"trusted"`,
-  `"unverifiable"` and `"failed"` are the others), `keyTrust.status` is `"no_anchor"`, and
-  `vault.optionalChecks.key_anchoring` is `"skipped_no_input"`;
+  `"unverifiable"` and `"failed"` are the others), `keyTrust.status` is
+  `"no_anchor"`, and `vault.optionalChecks.key_anchoring` is
+  `"skipped_no_input"`;
 - exit code `0`.
 
 An `/audit-export` file reads the same way (`verdict` beside verify-core's
@@ -482,7 +487,8 @@ run took as verified:
   ES384 on a FIPS-locked host). This host cannot establish any key itself, so
   the second run assumes the key statements it could not check too, and the
   result reads the same for an input and a forgery of it. The text says only
-  that nothing was verified and that this is not a pass, names the pin given
+  that no signature was verified under an established key and that this is
+  not a pass, names the pin given
   and its algorithm (`uncomputable.anchorAlgorithms`) or that none was given,
   marks the other findings as resting on key statements this host could not
   check, and names the two ways out: pin the Server's current key of an
@@ -513,9 +519,9 @@ makes the run `[FAIL]`, exit `1`. Checks that need no computation run before
 the host is asked whether it computes the algorithm, so they read the same on
 every host: a signature of the wrong length is `CHAIN_SIGNATURE_INVALID`, an
 all-zero one is the unsigned sentinel, and a row written after its key retired
-reads as expired, whether or not this host could establish the key. A failed run names as "broken at"
-the first failure that is not a check this host could not compute, and sums
-those up on their own line.
+reads as expired, whether or not this host could establish the key. A failed
+run names as "broken at" the first failure that is not a check this host could
+not compute, and sums those up on their own line.
 
 The verdict is reserved for a refusal the verifier establishes on this host
 itself: it tests each algorithm it supports against a known answer, and
@@ -570,7 +576,10 @@ trusted, and the report names each key with what seals it
 
 **Which key to pin.** An ML-DSA key is reached only through an ML-DSA
 signature. Pin the newest ML-DSA vault key: from it the walk reaches every
-key before it, through each succession's ML-DSA half. A walk pinned to a
+key before it, through each succession's ML-DSA half, except past a key
+retired with `force`, which voids every edge out of that key. Where the
+history holds a forced retirement, pin the key it retired as well, once you
+have confirmed it with the Server's operator. A walk pinned to a
 classical key stops there, holds nothing to a seal, reads the entries under
 later ML-DSA keys as unanchored, and says in a note under `key anchoring`
 which key to pin.
@@ -627,9 +636,10 @@ only the `--trust-anchor` walk says a key is trusted.
 `[{keyId, publicKey, ...}]` list, or the raw `GET /v1/verification-keys`
 response envelope. `--require-key-id <id>` additionally rejects an
 otherwise-valid export signed by a retired or unexpected key. The key-policy
-flags apply to `/audit-export` files only; a dump directory carries its own
-signed key history (`vault_signing_keys.ndjson` and
-`vault_key_statements.ndjson`) and rejects them.
+flags apply to `/audit-export` files and export walks, and `--keys` to the
+org-read log as well; a dump directory carries its own signed key history
+(`vault_signing_keys.ndjson` and `vault_key_statements.ndjson`) and rejects
+them.
 
 ### The anchor bucket
 
@@ -683,9 +693,9 @@ window (300 seconds of skew at each edge). It then reads:
 - **accounted**: a disagreement an acknowledgement of lost history covers: a
   RESTORE_EPOCH entry on the platform-ops chain, written by
   `POST /v1/admin/vault/rewind/acknowledge` and signed after the anchor, whose
-  signed `coveredFindings` name the chain with `lo < position <= hi`. A dump
-  reads these from its own platform-ops chain, verified with their links. An
-  export lists the ones naming its chain (`checkpointEvidence.acknowledgedRewinds`)
+  signed `coveredFindings` name the chain with `lo < position <= hi`. A dump reads
+  these from its own platform-ops chain, verified with their links. An export
+  lists the ones naming its chain (`checkpointEvidence.acknowledgedRewinds`)
   and each is verified from its own envelope; its link in the platform-ops
   chain is established by a dump of that chain.
 - **not comparable**, with its reason, for everything else: a file that is no
@@ -772,8 +782,8 @@ An agent that authenticates with an ephemeral cert can sign each request body
 it sends. The Server checks that signature, then seals it into the chain entry
 as `predicate.on_behalf_of.agent_signature`, beside the RFC 7638 thumbprint of
 the cert's public key. The envelope signature covers it as the Server wrote it.
-To check that the agent itself signed, without taking the Server's word for it, the
-signature is re-verified offline under the cert's public key.
+To check that the agent itself signed, without taking the Server's word for it,
+the signature is re-verified offline under the cert's public key.
 
 Where that key comes from depends on what you are verifying:
 
@@ -846,10 +856,10 @@ if (report.verdict !== 'trusted') {
 
 `ok` is false whenever anything failed: on `failed`, on `unverifiable`, and on
 a pinned `unanchored` whose pin was not met or predates the move to ML-DSA.
-Without `trustAnchors` a clean dump is
-`unanchored`, with `keyTrust.status` `no_anchor`: a pass, not a trusted one. `distrustedKeys` takes
-the `VAULT_DISTRUSTED_KEYS` entries, as strings or parsed. A malformed anchor
-or distrusted key throws `TypeError`, as do `distrustedKeys` without
+Without `trustAnchors` a clean dump is `unanchored`, with `keyTrust.status`
+`no_anchor`: a pass, not a trusted one. `distrustedKeys` takes the
+`VAULT_DISTRUSTED_KEYS` entries, as strings or parsed. A malformed anchor or
+distrusted key throws `TypeError`, as do `distrustedKeys` without
 `trustAnchors` and a pinned key distrusted with no instant, each before the
 directory is read. A dump's accounted entries are in `report.vault.accounted`
 (`AccountedEntry`, with `ACCOUNTED_ENTRY_CODE` as their code) and
@@ -891,15 +901,15 @@ agledger-verify export.json --federation-key hub-b=MHYwEAYHKoZIzj0CAQYFK4EEACIDY
 ```
 
 A sealed signature that does not verify under that key, a sealed key that is
-not the one you were given, a body that no longer hashes to what was signed,
-or an entry that asserts a state the sealed body does not carry fails
+not the one you were given, a body that no longer hashes to what was signed, or
+an entry that asserts a state the sealed body does not carry fails
 `CHAIN_FEDERATION_WIRE_INVALID`. The report counts the messages under
-`federationWire` (`present`, `verified` under a key, and `failed`); a message from a hub
-you gave no key for is hashed and matched to its entry but its peer signature
-is not checked, which the text report says. In code, pass `federationKeys`
-(`{ [hubId]: key }` or `[{ hubId, publicKey }]`) to `verifyDumpStreaming`,
-`verifyDump` or `verifyAuditExport`, and `allowAfterRetirement: true` for
-what `--allow-after-retirement` does.
+`federationWire` (`present`, `verified` under a key, and `failed`); a message
+from a hub you gave no key for is hashed and matched to its entry but its peer
+signature is not checked, which the text report says. In code, pass
+`federationKeys` (`{ [hubId]: key }` or `[{ hubId, publicKey }]`) to
+`verifyDumpStreaming`, `verifyDump` or `verifyAuditExport`, and
+`allowAfterRetirement: true` for what `--allow-after-retirement` does.
 
 `verifyDumpStreaming` is the one to reach for: it streams `audit_vault.ndjson`
 instead of materializing it. `loadDump` + `verifyDump` produce
@@ -937,17 +947,18 @@ caller need not add a second dependency.
   see "Anchoring keys".
 - **Vault checkpoints**: the anchor row matches the live entry at its position
   and its signature verifies under an anchored key. One a classical key signed
-  sits at or below the position the history seal covering that key names. A checkpoint without a
-  matching `audit_vault` row is evidence that chain entries were removed out of
-  band (`CHECKPOINT_ROW_MISSING`). The claim signed inside the envelope must say
-  what the row says (position, tip hash, record subject, key id), or it is
-  `CHECKPOINT_CLAIM_MISMATCH`: the hash cross-check reads the columns, so a
-  rewritten column pair beside an intact envelope would otherwise pass. The
-  report's `checkpointed` line (`vault.checkpointedChainCount`) says how many
-  chains were compared with a checkpoint; the length of each of the others is
-  the dump's own until its first checkpoint is written: rows removed from the
-  end of such a chain leave nothing to compare with, so the dump passes. A
-  fresh install writes its first checkpoints on the Server's periodic sweep.
+  sits at or below the position the history seal covering that key names. A
+  checkpoint without a matching `audit_vault` row is evidence that chain
+  entries were removed out of band (`CHECKPOINT_ROW_MISSING`). The claim signed
+  inside the envelope must say what the row says (position, tip hash, record
+  subject, key id), or it is `CHECKPOINT_CLAIM_MISMATCH`: the hash cross-check
+  reads the columns, so a rewritten column pair beside an intact envelope would
+  otherwise pass. The report's `checkpointed` line
+  (`vault.checkpointedChainCount`) says how many chains were compared with a
+  checkpoint; the length of each of the others is the dump's own until its
+  first checkpoint is written: rows removed from the end of such a chain leave
+  nothing to compare with, so the dump passes. A fresh install writes its first
+  checkpoints on the Server's periodic sweep.
 - **A record export's length**: the export states the position of the record's
   latest checkpoint (`exportMetadata.expectedEntries`) and how many entries the
   Server wrote (`exportMetadata.totalEntries`). An export carrying fewer than
@@ -1038,8 +1049,9 @@ verify its co-signature (see "The org-read log").
 
 ## Wire format
 
-See [`src/types.ts`](https://github.com/agledger-ai/verify/blob/main/src/types.ts) in the source repository. One
-JSON object per line:
+See
+[`src/types.ts`](https://github.com/agledger-ai/verify/blob/main/src/types.ts)
+in the source repository. One JSON object per line:
 
 | File | Description |
 |---|---|
@@ -1070,19 +1082,20 @@ All timestamps are ISO-8601. Bigints are serialized as JS numbers.
 ## Conformance corpus
 
 The DUMP-kind vectors under
-[`testdata/conformance/dump/`](https://github.com/agledger-ai/verify/tree/main/testdata/conformance/dump) (manifest:
+[`testdata/conformance/dump/`](https://github.com/agledger-ai/verify/tree/main/testdata/conformance/dump)
+(manifest:
 [`manifest-dump.json`](https://github.com/agledger-ai/verify/blob/main/testdata/conformance/manifest-dump.json))
 and the EXPORT-kind vectors under
 [`testdata/conformance/export/`](https://github.com/agledger-ai/verify/tree/main/testdata/conformance/export)
-(manifest: [`manifest-export.json`](https://github.com/agledger-ai/verify/blob/main/testdata/conformance/manifest-export.json))
+(manifest:
+[`manifest-export.json`](https://github.com/agledger-ai/verify/blob/main/testdata/conformance/manifest-export.json))
 are the anti-drift seam shared with the independent Python verifier. They live
-in the source repository; the npm package does not ship them. They are
-**real Server output**, not synthesized here, so the two verifiers are held to
-the same wire format and agree on every vector of the shared conformance
-corpus.
+in the source repository; the npm package does not ship them. They are **real
+Server output**, not synthesized here, so the two verifiers are held to the
+same wire format and agree on every vector of the shared conformance corpus.
 
 ## License
 
-Proprietary. Copyright (c) 2026 AGLedger LLC. All rights reserved. See [LICENSE](LICENSE).
+Proprietary. See [LICENSE](./LICENSE). © AGLedger LLC. All rights reserved.
 
 AGLedger is a trademark of AGLedger LLC. All other trademarks are the property of their respective owners. Patent pending.

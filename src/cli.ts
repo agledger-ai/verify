@@ -92,7 +92,8 @@ export const EXIT_NOT_ANCHORED = 3;
 
 /** The input was read, and it would be valid had the signature checks this
  *  host refused, under algorithms this build supports, verified: nothing was
- *  refuted and nothing was verified. Not tampering evidence, and not a pass. */
+ *  refuted, and the refused signatures were not verified. Not tampering
+ *  evidence, and not a pass. */
 export const EXIT_UNVERIFIABLE = 4;
 
 const EXIT_BY_VERDICT: Readonly<Record<Verdict, number>> = {
@@ -352,7 +353,8 @@ Usage:
                   [--report-format text|json]
                   [--keys <file>] [--require-key-id <id>]
                   [--require-supplied-keys]
-  agledger-verify <checkpoint.json> --keys <file> [--trust-anchor sha256:<hex>]...
+  agledger-verify <checkpoint.json> --keys <file>
+                  [--trust-anchor sha256:<hex>]...
                   [--proof <proof.json> [--leaf <entry.json>]]
                   [--cosign-key <witnessKeyId>=<key>]... [--require-cosignature]
   agledger-verify <org-reads.json>... <checkpoints.json>... --keys <file>
@@ -481,21 +483,21 @@ Options:
                               as its operator gives it: ML-DSA-87 or ES384 as
                               base64 SPKI DER, or the Ed25519 key of a Server
                               before 4.0.0 (base64 SPKI DER, or base64 of the
-                              raw 32 bytes). Repeat it once per peer.
-                              A receiving Server seals each peer message it
+                              raw 32 bytes). Repeat it once per peer. A
+                              receiving Server seals each peer message it
                               accepts on the chain entry it writes
                               (payload.wire), as the peer signed it. Every
                               sealed message is held to its body hash and to
                               its entry; one from a hub given here also has
                               its signature re-verified under that key, which
-                              checks what the peer asserted from this
-                              Server's export alone. A failure is
+                              checks what the peer asserted from this Server's
+                              export alone. A failure is
                               CHAIN_FEDERATION_WIRE_INVALID. Applies to a dump
                               directory, an /audit-export file and an export
-                              walk. Name a
-                              hub twice to pin a second key no succession
-                              links to the first: one listed linked: false, or
-                              one its history does not list at all.
+                              walk. Name a hub twice to pin a second key no
+                              succession links to the first: one listed
+                              linked: false, or one its history does not list
+                              at all.
   --federation-key-history    Path to a peer's key history, the JSON its
                               GET /.well-known/agledger-federation-keys.json
                               serves (no auth). Repeatable. Needs a
@@ -519,19 +521,19 @@ Options:
                               not restarted. Applies to a dump directory, an
                               /audit-export file and an export walk.
   --agent-keys                Path to a JSON file holding the public keys of
-                              agent certs (ML-DSA-87, ML-DSA-65 or P-384; Ed25519
-                              for a cert issued before Server 4.0.0): a JWK, a list of JWKs, or a
-                              {keys:[...]} JWK Set. An entry may wrap its key
-                              as {publicKeyJwk:{...}}. Each is the
-                              publicKeyJwk an agent sent at cert exchange (also
-                              the cnf.jwk claim in its certJws). An entry whose
-                              sealed agent signature names one of them by
-                              thumbprint has that signature re-verified
-                              offline, and fails CHAIN_AGENT_SIGNATURE_INVALID
-                              if it does not verify. Applies to a dump
-                              directory (added to the cert keys the dump
-                              itself signs), an /audit-export file and an
-                              export walk.
+                              agent certs (ML-DSA-87, ML-DSA-65 or P-384;
+                              Ed25519 for a cert issued before Server 4.0.0):
+                              a JWK, a list of JWKs, or a {keys:[...]} JWK
+                              Set. An entry may wrap its key as
+                              {publicKeyJwk:{...}}. Each is the publicKeyJwk
+                              an agent sent at cert exchange (also the cnf.jwk
+                              claim in its certJws). An entry whose sealed
+                              agent signature names one of them by thumbprint
+                              has that signature re-verified offline, and
+                              fails CHAIN_AGENT_SIGNATURE_INVALID if it does
+                              not verify. Applies to a dump directory (added
+                              to the cert keys the dump itself signs), an
+                              /audit-export file and an export walk.
   --keys, -k                  Path to a JSON file holding supplied public
                               keys, for an /audit-export file, an export
                               walk or the org-read log. Accepts a
@@ -589,11 +591,11 @@ Options:
                               so on an org admin's walk give that org's
                               --checkpoints listing, which names its chains.
                               A directory that holds no .json file is exit 2.
-                              The
-                              bucket key a document was stored under is read
-                              from its path, and the document must name it. A
-                              plain sync copies the current version of each
-                              key; fetch every object version to see a fork.
+                              The bucket key a document was stored under is
+                              read from its path, and the document must name
+                              it. A plain sync copies the current version of
+                              each key; fetch every object version to see a
+                              fork.
                               A path that cannot be read, or a file that is
                               not JSON, is exit 2.
   --as-of <instant>           When you read the dump, the /audit-export, or
@@ -606,8 +608,7 @@ Options:
                               states about itself, which is unsigned; without
                               it, such an anchor holds the result at
                               VERIFIED, NOT ANCHORED (read_time_not_given). A
-                              time
-                              earlier than the signed iat of an entry the
+                              time earlier than the signed iat of an entry the
                               artifact holds is exit 2, naming the entry. On
                               an export walk, a page that states its own
                               exportMetadata.exportDate dates its batched
@@ -700,16 +701,16 @@ would verify. Such a run still finds tampering and still exits
 vault key: the installer prints it, and signing-key-digest.js derives it.
 
 The key-policy flags (--keys, --require-key-id, --require-supplied-keys)
-apply to /audit-export files and export walks; a dump directory carries its
-own signed key history and rejects them.
+apply to /audit-export files and export walks, and --keys to the org-read log
+as well; a dump directory carries its own signed key history and rejects them.
 
 A dump not scoped to one org carries the cert keys itself: each
 EPHEMERAL_CERT_ISSUED entry on the platform-ops chain signs its cert's
-publicKeyJwk, and a key is used once that chain has
-verified clean. An org-scoped dump leaves the platform-ops chain out, and a
-per-record /audit-export carries no cert keys, so for those pass --agent-keys.
-Where no key is at hand the agent-signature check reports "not checked" and
-changes no verdict.
+publicKeyJwk, and a key is used once that chain has verified clean. An
+org-scoped dump leaves the platform-ops chain out, and a per-record
+/audit-export carries no cert keys, so for those pass --agent-keys. Where no
+key is at hand the agent-signature check reports "not checked" and changes no
+verdict.
 
 A dump directory must contain:
   audit_vault.ndjson
@@ -732,11 +733,12 @@ from a process that signs with ML-DSA also carries, and the verifier reads
 when present:
   vault_history_seals.ndjson
   vault_history_seal_leaves.ndjson
-With a --trust-anchor that reaches an ML-DSA key (pin the newest ML-DSA key),
-every entry and checkpoint such a key signed is held to the seal an ML-DSA key
-signed at its retirement: at or below its chain's sealed tip, and the sealed
-tip is the entry the chain holds. A key no seal covers leaves its entries
-valid but unsealed, and the verdict reads VERIFIED, NOT ANCHORED.
+With a --trust-anchor that reaches an ML-DSA key (pin the newest ML-DSA key,
+and a key retired with force as well: a forced retirement voids every edge out
+of its key), every entry and checkpoint such a key signed is held to the seal
+an ML-DSA key signed at its retirement: at or below its chain's sealed tip,
+and the sealed tip is the entry the chain holds. A key no seal covers leaves
+its entries valid but unsealed, and the verdict reads VERIFIED, NOT ANCHORED.
 
 audit_vault.ndjson is streamed, so vault size is bounded by disk, not memory.
 
@@ -775,7 +777,8 @@ Exit codes:
      so a forgery reads the same: pin the Server's current key of an
      algorithm this host computes (confirm it with the operator), or run on
      a host whose runtime computes the algorithm.
-     Nothing was verified either way. Anything else failing is 1, and so is a
+     Either way the signatures this host refused were not verified, so this
+     is not a verified result. Anything else failing is 1, and so is a
      check under a key of a type this verifier cannot compute, which the
      input alone asserts.
 

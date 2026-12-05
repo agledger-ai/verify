@@ -196,7 +196,8 @@ export function dumpAnchorLines(anchors: DumpAnchorsReport | null, listAll = fal
 export function exportEvidenceLines(result: VerifyExportResult, listAll = false): string[] {
   const lines: string[] = [];
   const cov = result.checkpointCoverage;
-  lines.push(`  coverage          : ${cov.applicability === 'applied' ? `${cov.checked.join(', ')} held to the entries and the checkpoint` : 'the export states none'}`);
+  const against = result.checkpointEvidence.position === null ? 'the entries (the export embeds no checkpoint)' : 'the entries and the checkpoint';
+  lines.push(`  coverage          : ${cov.applicability === 'applied' ? `${cov.checked.join(', ')} held to ${against}` : 'the export states none'}`);
   const acks = result.acknowledgedRewinds;
   if (acks.present > 0) {
     lines.push(`  lost history      : ${acks.verified}/${acks.present} acknowledgement(s) verified from their own envelopes; an acknowledgement's link in the platform-ops chain is established only by a dump of that chain`);

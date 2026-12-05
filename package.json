@@ -1,7 +1,7 @@
 {
   "name": "@agledger/verify",
   "version": "3.0.0",
-  "description": "Standalone offline verifier for a full AGLedger audit-vault and org-admin-reads NDJSON dump. Runs offline on the dump alone. Patent pending.",
+  "description": "Standalone offline verifier for AGLedger audit dumps, record exports, export walks and the org-read log. No network. Patent pending.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
