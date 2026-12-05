@@ -39,7 +39,7 @@
     "prepublishOnly": "npm run build && npm run lint:pkg"
   },
   "dependencies": {
-    "@agledger/verify-core": "^3.0.0",
+    "@agledger/verify-core": "^4.0.0",
     "cborg": "7.0.0"
   },
   "devDependencies": {
