@@ -1452,6 +1452,7 @@ const OPTION_FLAGS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\banchorDocuments\b/g, '--anchor-doc'],
   [/\bas exportDate\b/g, 'with --as-of'],
   [/(?<![.\w])exportDate\b/g, '--as-of'],
+  [/(?<![.\w])asOf\b/g, '--as-of'],
   [/\(acknowledgements\)/g, '(--acknowledgements)'],
   [/\bcomplianceRecords\b/g, '--compliance-record'],
 ];
@@ -1658,8 +1659,14 @@ export function runCli(argv: readonly string[]): CliResult {
     if (err instanceof TypeError) return cannotVerify(flagMessage(err.message), parsed.reportFormat);
     throw err;
   }
-  if (!existsSync(parsed.target)) {
-    return cannotVerify(`Cannot read ${parsed.target}: no such file or directory.`, parsed.reportFormat);
+  const missing = parsed.targets.filter((t) => !existsSync(t));
+  if (missing.length > 0) {
+    return cannotVerify(
+      missing.length === 1
+        ? `Cannot read ${missing[0]}: no such file or directory.`
+        : `Cannot read ${missing.length} of the ${parsed.targets.length} targets, no such file or directory:\n${missing.map((m) => `  ${m}`).join('\n')}`,
+      parsed.reportFormat,
+    );
   }
 
   let agentKeys: AgentPublicKeyJwk[] | undefined;
@@ -1749,9 +1756,11 @@ export function runCli(argv: readonly string[]): CliResult {
       });
     } catch (err) {
       // A TypeError here is the walk refusing a statement file it cannot
-      // order (rows with and without created_at): no verdict was reached.
-      if (err instanceof DumpReadError || err instanceof TypeError) {
-        return cannotVerify(flagMessage(err.message), parsed.reportFormat);
+      // order (rows with and without created_at), or an --as-of earlier than
+      // a row the dump holds: no verdict was reached.
+      if (err instanceof DumpReadError) return cannotVerify(flagMessage(err.message), parsed.reportFormat);
+      if (err instanceof TypeError) {
+        return cannotVerify(`${parsed.target}: ${flagWording(flagMessage(err.message)).replace(/^verifyDump: /, '')}`, parsed.reportFormat);
       }
       throw err;
     }

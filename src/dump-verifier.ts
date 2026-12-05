@@ -56,6 +56,8 @@
 import {
   applyKeyTrust,
   decodeSignedClaim,
+  instantMs,
+  readLogStampDisagreement,
   UNSIGNED_KID,
   uuidSubjectDigest,
   assertKnownOptions,
@@ -186,7 +188,8 @@ export interface VaultChainOptions {
   /**
    * When the dump was read, as an RFC 3339 instant. Anchors signed after it
    * are listed and not judged. With none, an anchor above a chain's last
-   * entry is listed as `no_read_time`.
+   * entry is listed as `no_read_time`. A time earlier than the signed iat of
+   * an entry or checkpoint the dump holds throws `TypeError` naming it.
    */
   asOf?: string;
 }
@@ -424,13 +427,17 @@ function envelopeBytes(coseSign1: unknown): Buffer {
 function claimDisagreement(
   coseSign1: string | null | undefined,
   expect: (claim: NonNullable<ReturnType<typeof decodeSignedClaim>>) => Array<[string, unknown, unknown]>,
+  stamp?: { field: string; value: unknown },
 ): string | null {
   const claim = decodeSignedClaim(envelopeBytes(coseSign1));
   if (claim === null) return 'cose_sign1 does not decode as a signed AGLedger claim';
   for (const [field, signed, row] of expect(claim)) {
     if (signed !== row) return `the signed ${field} ${JSON.stringify(signed ?? null)} is not the row's ${JSON.stringify(row ?? null)}`;
   }
-  return null;
+  // A read-log row's time is stamped by the database when it is written,
+  // after the claim was signed: held to the signed iat as verify-core's
+  // read-log readers hold it.
+  return stamp === undefined ? null : readLogStampDisagreement(stamp.field, claim.iat, stamp.value);
 }
 
 /**
@@ -854,6 +861,30 @@ function verifyChainCheckpoints(
  * not in producer order, and the walk refuses rather than verifying a partial
  * chain and reporting clean.
  */
+/**
+ * With a read time (`asOf`), a check that throws `TypeError` on a row signed
+ * after it: the dump was read after that row was signed, so the time given is
+ * not when it was read. The iat is the whole second, rounded down, so a read
+ * in that same second still holds. Without one, null.
+ */
+function readTimeGuard(asOf: string | undefined): ((coseSign1: unknown, what: () => string) => void) | null {
+  if (asOf === undefined) return null;
+  const readMs = instantMs(asOf);
+  return (coseSign1, what) => {
+    const iat = decodeSignedClaim(envelopeBytes(coseSign1))?.iat;
+    if (typeof iat !== 'number' || !Number.isFinite(iat) || iat * 1000 <= readMs) return;
+    throw new TypeError(`verifyDump: asOf ${asOf} is earlier than ${what()}, signed at iat ${iat} (${isoOfIat(iat)}): the dump was read after that. Give the time the dump was read.`);
+  };
+}
+
+/** A chain named inside a sentence: "record <uuid>" or "chain schema:<org>". */
+const chainNoun = (chainKey: string): string => (chainKey.startsWith('schema:') ? `chain ${chainKey}` : `record ${chainKey}`);
+
+const isoOfIat = (iat: number): string => {
+  const ms = iat * 1000;
+  return Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : String(iat);
+};
+
 export function verifyVaultChains(
   entries: Iterable<VaultEntryDump>,
   checkpoints: readonly VaultCheckpointDump[],
@@ -907,6 +938,8 @@ export function verifyVaultChains(
   };
 
   const anchors = options.anchorDocuments !== undefined ? new DumpAnchors(options.anchorDocuments, options.asOf) : null;
+  const readAfterSigned = readTimeGuard(options.asOf);
+  for (const cp of checkpoints) readAfterSigned?.(cp.cose_sign1, () => `the checkpoint at position ${cp.chain_position} of ${chainNoun(checkpointChainKeyOf(cp))}`);
   const checkpointsByChain = new Map<string, VaultCheckpointDump[]>();
   for (const cp of checkpoints) {
     const key = checkpointChainKeyOf(cp);
@@ -1033,6 +1066,7 @@ export function verifyVaultChains(
     }
 
     const chainKey = chainKeyOf(e);
+    readAfterSigned?.(e.cose_sign1, () => `entry ${e.id} (position ${e.chain_position} of ${chainNoun(chainKey)})`);
     issuers.observe(chainKey, e);
     if (previousChainKey !== undefined && chainKey !== previousChainKey) {
       closeChain(previousChainKey);
@@ -1242,7 +1276,7 @@ function verifyOneOrgAdminReadsLog(
       ['previous_hash', c.previousHash, i === 0 ? null : leaves[i - 1].leaf_hash],
       ['record_id', c.predicate['record_id'], leaf.record_id],
       ['subject digest', c.subjectSha256, uuidSubjectDigest(leaf.record_id)],
-    ]);
+    ], { field: 'read_at', value: leaf.read_at });
     if (leafClaim !== null) {
       failures.push({
         code: 'TENANT_READ_CLAIM_MISMATCH',
@@ -1324,7 +1358,7 @@ function verifyOneOrgAdminReadsLog(
       ['count', c.predicate['count'], cp.tree_size],
       ['subject digest', c.subjectSha256, cp.root_hash],
       ['kid', c.kid, cp.signing_key_id ?? UNSIGNED_KID],
-    ]);
+    ], { field: 'checkpoint_at', value: cp.checkpoint_at });
     if (headClaim !== null) {
       failures.push({
         code: 'TENANT_CHECKPOINT_CLAIM_MISMATCH',

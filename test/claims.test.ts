@@ -8,7 +8,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { orgReadMerkleRoot } from '@agledger/verify-core';
+import { decodeSignedClaim, orgReadMerkleRoot, READ_LOG_STAMP_SKEW_SECONDS } from '@agledger/verify-core';
 import { verifyDump } from '../src/dump-verifier.js';
 import { loadDump } from '../src/loader.js';
 import type { Dump, Failure, VerifyReport } from '../src/types.js';
@@ -91,6 +91,24 @@ describe('read-log leaves: TENANT_READ_CLAIM_MISMATCH', () => {
     const failure = only(verifyDump(dump));
     expect(failure).toMatchObject({ code: 'TENANT_READ_CLAIM_MISMATCH', leafIndex: 0 });
     expect(failure.message).toContain('position');
+  });
+
+  it('a read_at the database stamped seconds after the signed iat holds; one moved more than the clock skew before it does not', () => {
+    const iatOf = (cose: string): number => decodeSignedClaim(Buffer.from(cose, 'base64'))!.iat as number;
+    const later = valid();
+    const row = later.orgAdminReads[1]!;
+    row.read_at = new Date((iatOf(row.cose_sign1) + 4) * 1000 + 367).toISOString();
+    expect(verifyDump(later).ok).toBe(true);
+    const moved = valid();
+    const leaf = moved.orgAdminReads[1]!;
+    leaf.read_at = new Date((iatOf(leaf.cose_sign1) - READ_LOG_STAMP_SKEW_SECONDS - 1) * 1000).toISOString();
+    const failure = only(verifyDump(moved));
+    expect(failure).toMatchObject({ code: 'TENANT_READ_CLAIM_MISMATCH', leafIndex: 1 });
+    expect(failure.message).toContain(`is more than ${READ_LOG_STAMP_SKEW_SECONDS} seconds before the signed iat`);
+    const head = valid();
+    const cp = head.orgAdminReadsCheckpoints[0]!;
+    cp.checkpoint_at = new Date((iatOf(cp.cose_sign1) - READ_LOG_STAMP_SKEW_SECONDS - 1) * 1000).toISOString();
+    expect(only(verifyDump(head))).toMatchObject({ code: 'TENANT_CHECKPOINT_CLAIM_MISMATCH' });
   });
 
   it('the index and hash checks still come first', () => {

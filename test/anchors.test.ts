@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { AnchorDocumentInput, VerifyExportResult } from '@agledger/verify-core';
+import { decodeSignedClaim, type AnchorDocumentInput, type VerifyExportResult } from '@agledger/verify-core';
 import { verifyDump } from '../src/dump-verifier.js';
 import type { Dump, VerifyReport } from '../src/types.js';
 import { anchorDoc, exportUnder, PLATFORM_OPS, restoreEpochRow, writeAnchorTree, writeDumpDir, type AnchorSpec } from './anchor-fixtures.js';
@@ -115,6 +115,18 @@ describe('anchors on a dump', () => {
     expect(anchorsOf(r).verdicts[0]).toMatchObject({ kind: 'not_comparable', reason: 'chain_not_held' });
   });
 
+  it('throws TypeError naming the row on an asOf earlier than an entry or checkpoint the dump holds, as the export paths do', () => {
+    // The happy dump's entries are signed in May 2025; its checkpoint after them.
+    expect(() => verifyDump(happy, { asOf: '2025-01-01T00:00:00Z' })).toThrow(/^verifyDump: asOf 2025-01-01T00:00:00Z is earlier than the checkpoint at position \d+ of record [0-9a-f-]{36}, signed at iat \d+ \(2025-05-18T\d\d:\d\d:\d\d\.000Z\): the dump was read after that\. Give the time the dump was read\.$/);
+    const noCheckpoints = cloneDump(happy);
+    noCheckpoints.vaultCheckpoints = [];
+    expect(() => verifyDump(noCheckpoints, { asOf: '2025-01-01T00:00:00Z' })).toThrow(/is earlier than entry entry-record-aaaa-1 \(position 1 of record [0-9a-f-]{36}\), signed at iat/);
+    // Read in the same second as the latest row it holds: the iat is that second, rounded down.
+    const latest = Math.max(...[...happy.vaultEntries, ...happy.vaultCheckpoints].map((r) => decodeSignedClaim(Buffer.from(r.cose_sign1 as string, 'base64'))?.iat ?? 0));
+    expect(verifyDump(happy, { asOf: new Date(latest * 1000 + 999).toISOString() }).ok).toBe(true);
+    expect(() => verifyDump(happy, { asOf: new Date(latest * 1000 - 1).toISOString() })).toThrow(TypeError);
+  });
+
   it('throws TypeError on an asOf that is no instant and on anchorDocuments of the wrong shape', () => {
     expect(() => verifyDump(happy, { anchorDocuments: [], asOf: 'yesterday' })).toThrow(TypeError);
     expect(() => verifyDump(happy, { anchorDocuments: [{ document: {} }] as never })).toThrow(TypeError);
@@ -179,6 +191,10 @@ describe('agledger-verify --anchor-doc, --as-of and --compliance-record', () => 
     expect(json.code).toBe(2);
     expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, error: { kind: 'input' } });
     expect(run(dumpDir, '--as-of', 'yesterday').code).toBe(2);
+    // So is an --as-of earlier than a row the dump holds, naming it.
+    const earlyDump = run(dumpDir, '--as-of', '2025-01-01T00:00:00Z');
+    expect(earlyDump.code).toBe(2);
+    expect(earlyDump.stderr).toMatch(/: --as-of 2025-01-01T00:00:00Z is earlier than the checkpoint at position \d+ of record [0-9a-f-]{36}, signed at iat \d+/);
     expect(run(dumpDir, '--compliance-record', write('cr.json', {})).code).toBe(2);
     const exp = write('export.json', exportUnder(key));
     // An --as-of earlier than the entries the export holds names the entry.

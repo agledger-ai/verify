@@ -461,7 +461,9 @@ function chainsSummary(chains: readonly ExportChainResult[]): string {
 function endsSummary(chains: readonly ExportChainResult[]): string {
   const signed = chains.filter((c) => c.heldTo.by === 'signed_checkpoint').length;
   const listed = chains.reduce((sum, c) => sum + c.heldTo.checkpoints.length, 0);
-  return `each verified through the last position the walk holds; ${signed} of ${chains.length} held there by a signed checkpoint, ${chains.length - signed} by the page content${listed > 0 ? ` (${listed} listed checkpoint${listed === 1 ? '' : 's'} compared)` : ' (--checkpoints holds a chain\'s end to a signed checkpoint)'}`;
+  const unchecked = chains.reduce((sum, c) => sum + c.heldTo.checkpoints.filter((o) => o.outcome === 'unchecked').length, 0);
+  const compared = `${listed} listed checkpoint${listed === 1 ? '' : 's'} compared${unchecked > 0 ? `, ${unchecked} of them not checked: signed under an algorithm this host cannot compute` : ''}`;
+  return `each verified through the last position the walk holds; ${signed} of ${chains.length} held there by a signed checkpoint, ${chains.length - signed} by the page content${listed > 0 ? ` (${compared})` : ' (--checkpoints holds a chain\'s end to a signed checkpoint)'}`;
 }
 
 function querySummary(filter: VerifyBulkExportResult['query']['filter']): string {

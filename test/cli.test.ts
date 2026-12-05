@@ -449,6 +449,15 @@ describe('runCli (dump-dir end-to-end)', () => {
     if (json.stdout) expect((JSON.parse(json.stdout) as { error: { message: string } }).error.message.startsWith(message)).toBe(true);
   });
 
+  it('names every target it cannot read, as agledger verify does', () => {
+    const text = runCli(['/nonexistent-1.json', '/nonexistent-2.json']);
+    expect(text.exitCode).toBe(EXIT_CANNOT_VERIFY);
+    expect(text.stderr).toBe('Cannot read 2 of the 2 targets, no such file or directory:\n  /nonexistent-1.json\n  /nonexistent-2.json\n');
+    const one = runCli([dir, '/nonexistent-2.json']);
+    expect(one.exitCode).toBe(EXIT_CANNOT_VERIFY);
+    expect(one.stderr).toBe('Cannot read /nonexistent-2.json: no such file or directory.\n');
+  });
+
   it('exits 1 on a tampered dump and lists the failure code', () => {
     const { dump } = buildHappyDump();
     const tampered = cloneDump(dump);

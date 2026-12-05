@@ -136,6 +136,11 @@ describe('an inclusion proof', () => {
     const moved = json([CHECKPOINT, '--keys', KEYS, '--proof', at('proof.json'), '--leaf', write('row-moved.json', { ...row, cose_sign1: bytes.toString('base64') })]);
     expect(moved.status).toBe(EXIT_VERIFICATION_FAILED);
     expect(moved.body.brokenAt?.code).toBe('TENANT_READ_LEAF_HASH_MISMATCH');
+    // No signature was reached: the bytes do not hash to the leaf hash.
+    expect((moved.body as unknown as { leaf: { signature: string } }).leaf.signature).toBe('not_checked');
+    const movedText = runCli([CHECKPOINT, '--keys', KEYS, '--proof', at('proof.json'), '--leaf', join(dir, 'row-moved.json')]).stdout.replaceAll(/\s+/g, ' ');
+    expect(movedText).toContain("from the dump row's envelope: its bytes do not hash to the leaf hash served beside it, so its signature was not checked and its columns are NOT bound");
+    expect(movedText).not.toContain('signature FAILED');
   });
 });
 

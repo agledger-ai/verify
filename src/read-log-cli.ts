@@ -197,8 +197,11 @@ export function formatCheckpointText(result: VerifyOrgReadCheckpointResult): str
 
 export function formatProofText(result: VerifyOrgReadProofResult): string {
   const leaf = result.leaf;
+  const hashMismatch = result.findings.some((f) => f.code === 'TENANT_READ_LEAF_HASH_MISMATCH');
   const from =
-    leaf.source === 'envelope'
+    leaf.source === 'envelope' && hashMismatch
+      ? `the dump row's envelope: its bytes do not hash to the leaf hash served beside it, so its signature was not checked and its columns are NOT bound`
+      : leaf.source === 'envelope'
       ? `the dump row's envelope: leaf hash recomputed from its bytes, signature ${leaf.signature === 'verified' ? 'verified' : leaf.signature === 'unsigned' ? 'absent (written before signing began)' : leaf.signature === 'failed' ? 'FAILED' : 'NOT CHECKED'}, columns ${leaf.fieldsBound ? 'held to its signed claim' : 'NOT bound'}`
       : leaf.source === 'entry'
         ? 'the listing row: its leaf hash is placed in the tree, and its other columns (record, reader, time, context) are bound to nothing signed, since the listing serves no envelope'

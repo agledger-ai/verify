@@ -151,7 +151,10 @@ the report says what holds it there: the page content, or a signed checkpoint.
 `--checkpoints <file>` takes a page of `GET /v1/audit-vault/checkpoints` (or a
 JSON array of its pages): each checkpoint filed under a chain the walk holds is
 verified and held to the entry at its position, and a chain held from position
-1 to a checkpoint's position is whole through it.
+1 to a checkpoint's position is whole through it. In JSON each one is listed
+under `chains[].heldTo.checkpoints` with its `outcome`: `agrees`, `disagrees`,
+`unchecked` (signed under an algorithm this host cannot compute, so the chain
+reads COULD NOT VERIFY), `not_comparable` or `not_evidence`.
 
 On a bulk walk, a listed checkpoint or anchor document of a chain the walk
 holds no entry of is held to the walk's query, and the report's `chain set`
@@ -267,7 +270,10 @@ agledger-verify org-reads-*.json checkpoints-*.json --keys verification-keys.jso
   context) are bound to nothing signed, as the report says. A dump's
   `org_admin_reads` row saved as JSON carries its envelope: its leaf hash is
   recomputed from those bytes, its signature verified, and its columns held
-  to its signed claim.
+  to its signed claim. Its `read_at` is stamped when the row is written,
+  after the claim was signed (seconds after, on a large batch read), so it
+  is held to be no more than 300 seconds before the signed `iat`, as the whole
+  dump holds it.
 - A **walk** of the listing pages recomputes the root of every tree head the
   leaves reach from index 0 and holds it to the signed root. The report names
   the largest tree head that holds the leaves (`held to`) and the leaves after
@@ -720,7 +726,8 @@ the artifact states (`exportMetadata.exportDate`,
 `checkpointEvidence.evidenceReadAt`, `anchorsJudgedThroughIat`) earlier than
 the signed `iat` of an entry or checkpoint it holds fails
 `EXPORT_READ_TIME_INVALID`, exit `1`. An `--as-of` earlier than the signed
-`iat` of an entry the artifact holds is exit `2`, naming the entry.
+`iat` of an entry or checkpoint the artifact holds (a dump, an export or a
+walk) is exit `2`, naming it.
 
 A dump scoped to one org holds no platform-ops chain. The report says so: no
 acknowledgement accounts for anything there, and an anchor of a chain outside
@@ -746,7 +753,10 @@ report says no acknowledgement is in reach. A bulk page from Server 4.0.0
 carries the acknowledgements naming the chains on it
 (`exportMetadata.acknowledgedRewinds`), served to every caller, so an org
 admin's walk accounts for an acknowledged rewind on its own; the report's
-lost-history line names where each came from.
+lost-history line names where each came from. Its unsigned `coveredRanges`
+are held to its signed `coveredFindings` for the chains on that page, as on
+an `/audit-export`: one that differs fails `REWIND_ACKNOWLEDGEMENT_INVALID`
+and covers nothing.
 
 `--acknowledgements <file|dir>` gives acknowledgements the artifact does not
 carry, to an `/audit-export` file or an export walk: a record export (its
