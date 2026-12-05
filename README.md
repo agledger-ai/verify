@@ -63,6 +63,7 @@ agledger-verify <target>... [--trust-anchor sha256:<hex>]...
                 [--allow-after-retirement]
                 [--expected-entry-count <n>]
                 [--anchor-doc <file|dir>]... [--as-of <instant>]
+                [--acknowledgements <file|dir>]... [--list-anchors]
                 [--checkpoints <file>]...
                 [--compliance-record <file>]...
                 [--report-format text|json]
@@ -87,12 +88,14 @@ agledger-verify <org-reads.json>... <checkpoints.json>... --keys <file>
 - the **pages of a walk** of `GET /v1/audit-vault/export` (the bulk export) or
   `GET /v1/audit-vault/schema-chain/export`: one or more page files, JSON or
   NDJSON (`?format=ndjson`), or a directory holding them and no
-  `audit_vault.ndjson`. A walk is every page from the first to the one whose
-  `nextCursor` is null; save each page to its own file. The pages are put in
-  walk order by what they hold (a page with no entry, as a held-back retry
-  can be, where its `nextCursor` resumes), whatever the files are named.
-  Verified with
-  `verifyBulkExport` and `verifySchemaChainExport` from `@agledger/verify-core`.
+  `audit_vault.ndjson`. A walk is the pages of one query, the last with a
+  null `nextCursor`; save each page to its own file. Verified with
+  `verifyBulkExport` and `verifySchemaChainExport` from
+  `@agledger/verify-core`, which put the pages in walk order whatever the
+  files are named or the order they are given in.
+- several targets are read only as the pages of one walk. Record exports and
+  dumps are verified one per run; a run given several of them, or a mix,
+  exits `2` naming every target it refuses and every one that is missing.
 - the **org-read log**, as `GET /v1/audit/org-reads` and its checkpoints serve
   it: a signed tree head, or pages of the two listings (see "The org-read
   log" below).
@@ -104,6 +107,28 @@ agledger-verify schema-page-1.json schema-page-2.json --trust-anchor sha256:<hex
 # Pages from a Server before 4.0.0 state no read time: give when the last page was read.
 agledger-verify old-bulk-walk/ --trust-anchor sha256:<hex> --as-of 2026-12-04T17:26:00Z
 ```
+
+Each page from Server 4.0.0 states the cursor it was requested with
+(`exportMetadata.cursor`: null on the first page, page N's `nextCursor` on
+page N+1), and pages that all state it are put in walk order by it. Pages
+that state none (a Server before 4.0.0) are put in walk order by what they
+hold: a bulk page by its first entry's id, a schema-chain page by its first
+entry's position, and a page with no entry (a held-back retry can be one)
+after the page whose `nextCursor` it carries. The JSON report's `files` lists
+the files in walk order.
+
+The report's `walk` line says whether the walk ends at a null `nextCursor`
+and holds together up to it: the first page requested with no cursor, each
+later one with the `nextCursor` of the page before it, no page overlapping
+another, and no chain starting above position 1 on a walk with no `from`
+bound. Each reason it does not is listed under it, and such a walk reads
+VERIFIED, NOT ANCHORED at best, exit `3` under a `--trust-anchor`, whatever
+holds its chains. The cursors are unsigned, so they catch a lost or
+misordered page file. A page removed with every cursor rewritten to hide it
+shows where something signed names what it held: a chain that starts above
+position 1, a gap inside a chain, or a `--checkpoints` listing or
+`--anchor-doc` document of a chain the walk holds no entry of. On pages that
+state no cursor, only those show a missing page, and a note says so.
 
 A walk is verified chain by chain. Each chain is verified as a per-record
 export of its entries would be, with the keys every page carries merged, and
@@ -126,6 +151,20 @@ the report says what holds it there: the page content, or a signed checkpoint.
 JSON array of its pages): each checkpoint filed under a chain the walk holds is
 verified and held to the entry at its position, and a chain held from position
 1 to a checkpoint's position is whole through it.
+
+On a bulk walk, a listed checkpoint or anchor document of a chain the walk
+holds no entry of is held to the walk's query, and the report's `chain set`
+line (`chainSet` in JSON) says what came of it. A walk under a platform key
+serves every record chain and the platform-ops chain; a walk under an org
+admin key serves that org's record chains, which that admin's listing
+names; a `recordId` filter serves that chain alone; no bulk walk serves a
+schema chain. One inside the query that verifies under a trusted key and was
+signed before the read fails `CHECKPOINT_ROW_MISSING` (a listing row) or
+`ANCHOR_CHAIN_CUT` (an anchor, unless an acknowledgement accounts for it).
+One outside it is not compared, so a filtered walk given the full listing
+reads as the chains it holds. One the walk cannot place either way (an
+`agentId` or `from` filter, a checkpoint signed too close to a `to` bound,
+a listing of another org) holds the walk at VERIFIED, NOT ANCHORED.
 
 ```bash
 agledger-verify bulk-walk/ --checkpoints checkpoints.json \
@@ -151,7 +190,22 @@ given. The report's `read time` line, and `readTime` in JSON (with
 `--anchor-doc` compares anchor documents with the chains a walk holds (see
 "The anchor bucket"). `--expected-entry-count` applies to a schema-chain walk;
 `--compliance-record` applies to `/audit-export` files. A walk that holds no
-entries exits `2`: nothing was verified.
+entries exits `2` with the code `EMPTY_WALK` (JSON `error.code`): nothing
+was verified.
+
+A schema-chain row's payload is held to its signed statement: a payload key
+the statement does not carry and the Server does not write unsigned on that
+entry type fails `CHAIN_PAYLOAD_BINDING_MISMATCH`. The ones the Server writes
+unsigned (`publisherId`, `compatibility`, `registeredBy`, `importedBy`, and the
+digest-mismatch fields) are listed in a note as `payload.<key>`: a change to
+one of them is not detected.
+
+A result that would read trusted with nothing failed reads VERIFIED, NOT
+ANCHORED (exit `3` under a pin) when something it was given cannot be judged
+without more input. The report lists each such reason under
+`not anchored because` with its sentence, and JSON carries them in `capped`
+(`reason`, `detail`): `walk_not_read_to_end`, `chain_set_undecided`, and
+`read_time_not_given` (see "The anchor bucket").
 
 `--report-format json` emits a single JSON object (not NDJSON), including for
 input errors, so a machine consumer always gets something parseable.
@@ -231,7 +285,7 @@ with a `kind` of `org-read-checkpoint`, `org-read-proof` or `org-read-log`.
 | `0` | Verified. No failures. The verdict says whether the keys were anchored: `trusted` with a `--trust-anchor`, `unanchored` without one. |
 | `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
 | `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included), an export walk held no entries, or the command ran on a Node.js older than 24.6.0, where it checks nothing and says so first (JSON `error.kind` is `runtime`). |
-| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. An export walk that holds a chain only in part, or a chain whose entries all still wait for their batch head, ends here too; the report lists each such chain. |
+| `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. An export walk that holds a chain only in part, or a chain whose entries all still wait for their batch head, ends here too; the report lists each such chain. So does a result held at not anchored for a reason the report lists under `not anchored because` (JSON `capped`): a walk that does not end at a null `nextCursor` or shows a page missing (`walk_not_read_to_end`), a chain set the walk cannot place (`chain_set_undecided`), or an anchor above the last entry held with no `--as-of` (`read_time_not_given`). |
 | `4` | Could NOT verify. The input was read, this host refused to compute some of its signatures under algorithms this verifier supports, and it would be valid if the checks this host refused had verified; no entry was refuted. Under a pin this host computes, a key is trusted only through signatures this host computed (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |
 
 `1` and `2` mean opposite things, so treat only `1` as evidence of tampering.
@@ -594,12 +648,19 @@ aws s3 cp --recursive s3://<bucket>/vault-anchors/ ./anchors
 agledger-verify ./vault-dump-2026-12-04-093000 --anchor-doc ./anchors \
   --as-of 2026-12-04T09:30:00Z --trust-anchor sha256:<hex>
 
-# An export carries its own (checkpointEvidence.anchorsJudgedThroughIat).
-agledger-verify export.json --anchor-doc ./anchors --trust-anchor sha256:<hex>
+# A record export: give the time you read it.
+agledger-verify export.json --anchor-doc ./anchors \
+  --as-of 2026-12-04T09:31:00Z --trust-anchor sha256:<hex>
 
-# An export walk: each page states its own (exportMetadata.exportDate).
-agledger-verify bulk-walk/ --anchor-doc ./anchors --trust-anchor sha256:<hex>
+# An export walk: give the time the last page was read.
+agledger-verify bulk-walk/ --anchor-doc ./anchors \
+  --as-of 2026-12-04T09:32:00Z --trust-anchor sha256:<hex>
 ```
+
+A directory given to `--anchor-doc` that holds no `.json` file is exit `2`:
+it was given, and no anchor document was read. A copy of the bucket holds a
+document for every chain, so the documents of chains the artifact does not
+hold are counted on one line; `--list-anchors` lists each.
 
 Only the signed checkpoint inside a document is evidence. A document is
 compared when that checkpoint verifies under the artifact's keys, anchored
@@ -626,9 +687,24 @@ window (300 seconds of skew at each edge). It then reads:
   artifact does not hold, or one that is unsigned, signed by an unknown,
   unanchored or distrusted key, outside its key's window, or whose signature
   fails. These change no verdict. An anchor signed after the read time is
-  listed and not judged, since it may cover entries written later. On a dump
-  with no `--as-of`, an anchor above a chain's last entry is listed this way
-  too, and the report names `--as-of`.
+  listed and not judged, since it may cover entries written later.
+
+The read time is the one you give with `--as-of`, less one second. Without
+it, an export or a walk is judged through the read time it states about
+itself (an export's `checkpointEvidence.anchorsJudgedThroughIat`, a walk's
+latest page `exportDate`), and a dump through none. Those times are unsigned,
+and moving one earlier would set aside an anchor that shows a cut. So an
+anchor whose checkpoint verifies and signs a position above the last entry
+held, set aside on the artifact's own read time or with none, holds the
+result at VERIFIED, NOT ANCHORED (exit `3` under a pin), listed under
+`not anchored because` as `read_time_not_given`. Give `--as-of` to judge it:
+signed before your read time, it fails `ANCHOR_CHAIN_CUT` unless an
+acknowledgement accounts for it; signed after, it is set aside. A read time
+the artifact states (`exportMetadata.exportDate`,
+`checkpointEvidence.evidenceReadAt`, `anchorsJudgedThroughIat`) earlier than
+the signed `iat` of an entry or checkpoint it holds fails
+`EXPORT_READ_TIME_INVALID`, exit `1`. An `--as-of` earlier than the signed
+`iat` of an entry the artifact holds is exit `2`, naming the entry.
 
 A dump scoped to one org holds no platform-ops chain. The report says so: no
 acknowledgement accounts for anything there, and an anchor of a chain outside
@@ -650,7 +726,27 @@ anchor outside them reads `chain_held_in_part`, and two anchors of one
 position over different tips still fail `ANCHOR_FORK`. A bulk walk under a
 platform key holds the platform-ops chain; when it holds that chain whole, its
 RESTORE_EPOCH acknowledgements account for what they cover, and otherwise the
-report says no acknowledgement is in reach.
+report says no acknowledgement is in reach. A bulk page from Server 4.0.0
+carries the acknowledgements naming the chains on it
+(`exportMetadata.acknowledgedRewinds`), served to every caller, so an org
+admin's walk accounts for an acknowledged rewind on its own; the report's
+lost-history line names where each came from.
+
+`--acknowledgements <file|dir>` gives acknowledgements the artifact does not
+carry, to an `/audit-export` file or an export walk: a record export (its
+`checkpointEvidence.acknowledgedRewinds`), the pages of a bulk walk under a
+platform key (the RESTORE_EPOCH entries of its platform-ops chain), or a JSON
+array of `acknowledgedRewinds` items; a directory is read for `.json` files.
+Repeatable. Each is verified from its own envelope and only its signed
+`coveredFindings` are read; each is counted once beside those the artifact
+carries. A `GET /v1/admin/vault/rewind` response carries no signed entry and
+is exit `2`. A dump holds the platform-ops chain itself, so the flag does not
+apply to one.
+
+```bash
+agledger-verify bulk-walk-org-admin/ --anchor-doc ./anchors \
+  --acknowledgements record-export.json --trust-anchor sha256:<hex>
+```
 
 `--compliance-record <file>` takes the response of
 `GET /v1/records/{id}/compliance-records/{complianceRecordId}` (or an array,

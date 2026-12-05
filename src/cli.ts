@@ -60,6 +60,7 @@ import {
   type ComplianceRecordInput,
   type DistrustedKey,
   type KeyTrustReport,
+  type VerdictCap,
   type RecordAuditExportInput,
   type SuppliedKeyEntry,
   type Uncomputable,
@@ -68,7 +69,7 @@ import {
   runtimeBelowFloor,
 } from '@agledger/verify-core';
 import { DumpReadError } from './loader.js';
-import { checkAsOf, dumpAnchorLines, exportEvidenceLines, loadAnchorDocuments, loadComplianceRecords } from './anchor-inputs.js';
+import { acknowledgementRefusal, checkAsOf, dumpAnchorLines, exportEvidenceLines, loadAcknowledgements, type AcknowledgementFiles, loadAnchorDocuments, loadComplianceRecords } from './anchor-inputs.js';
 import { verifyDumpStreaming } from './verify-dir.js';
 import { exportWalkFiles, verifyWalkCli } from './bulk.js';
 import { readLogFiles, readLogFlagsGiven, verifyReadLogCli } from './read-log-cli.js';
@@ -115,8 +116,10 @@ export interface CannotVerifyReport {
   /**
    * `input`: the input could not be read or parsed. `runtime`: this Node.js is
    * older than the floor and nothing was checked.
+   * `code` names the reason where it has one, as `agledger verify` does:
+   * `EMPTY_WALK` for an export walk that holds no entries.
    */
-  error: { kind: 'input' | 'runtime'; message: string; nodeVersion?: string; floor?: string };
+  error: { kind: 'input' | 'runtime'; message: string; code?: 'EMPTY_WALK'; nodeVersion?: string; floor?: string };
 }
 
 export interface ParsedArgs {
@@ -144,8 +147,12 @@ export interface ParsedArgs {
   expectedEntryCount: number | null;
   /** `--anchor-doc` paths, each an anchor document file or a directory of them. */
   anchorDocs: string[];
-  /** `--as-of`: when a dump was read, RFC 3339. */
+  /** `--as-of`: when the dump, export or last page of a walk was read, RFC 3339. */
   asOf: string | null;
+  /** `--acknowledgements` paths, each a file or directory holding acknowledgements of lost history. */
+  acknowledgements: string[];
+  /** `--list-anchors`: list every anchor document's line, those of other chains included. */
+  listAnchors: boolean;
   /** `--compliance-record` paths, each a compliance record response. */
   complianceRecords: string[];
   /** `--checkpoints` paths, each a GET /v1/audit-vault/checkpoints page or an array of pages. */
@@ -179,6 +186,8 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     expectedEntryCount: null,
     anchorDocs: [],
     asOf: null,
+    acknowledgements: [],
+    listAnchors: false,
     complianceRecords: [],
     checkpoints: [],
     proof: null,
@@ -281,6 +290,12 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       const value = arg === '--as-of' ? takeValue('--as-of', argv[++i]) : arg.slice('--as-of='.length);
       if (!value) throw new Error('--as-of requires a value');
       out.asOf = value;
+    } else if (arg === '--acknowledgements' || arg.startsWith('--acknowledgements=')) {
+      const value = arg === '--acknowledgements' ? takeValue('--acknowledgements', argv[++i]) : arg.slice('--acknowledgements='.length);
+      if (!value) throw new Error('--acknowledgements requires a value');
+      out.acknowledgements.push(value);
+    } else if (arg === '--list-anchors') {
+      out.listAnchors = true;
     } else if (arg === '--compliance-record' || arg.startsWith('--compliance-record=')) {
       const value = arg === '--compliance-record' ? takeValue('--compliance-record', argv[++i]) : arg.slice('--compliance-record='.length);
       if (!value) throw new Error('--compliance-record requires a value');
@@ -331,6 +346,7 @@ Usage:
                   [--allow-after-retirement]
                   [--expected-entry-count <n>]
                   [--anchor-doc <file|dir>]... [--as-of <instant>]
+                  [--acknowledgements <file|dir>]... [--list-anchors]
                   [--checkpoints <file>]...
                   [--compliance-record <file>]...
                   [--report-format text|json]
@@ -351,14 +367,15 @@ Usage:
   - the pages of a walk of GET /v1/audit-vault/export (the bulk export) or
     GET /v1/audit-vault/schema-chain/export: one or more page files, JSON or
     NDJSON (?format=ndjson), or a directory holding them and no
-    audit_vault.ndjson. A walk is every page from the first to the one whose
-    nextCursor is null; save each page to its own file. The pages are put
-    in walk order by what they hold (entry id on the bulk export, chain
-    position on the schema chain; a page with no entry, as a held-back
-    retry can be, where its nextCursor resumes), whatever the files are
-    named.
+    audit_vault.ndjson. A walk is the pages of one query, the last with a
+    null nextCursor; save each page to its own file. The pages are put in
+    walk order whatever the files are named or the order they are given in
+    (see below).
   - the org-read log, as GET /v1/audit/org-reads and its checkpoints serve
     it (see "The org-read log" below).
+Several targets are read only as the pages of one walk. Record exports and
+dumps are verified one per run; a run given several of them, or a mix, is
+exit 2 naming every target it refuses and every one that is missing.
 
 A walk is verified chain by chain, each chain as a per-record export of its
 entries would be, with the keys every page carries merged; bytes that differ
@@ -368,14 +385,44 @@ holds from a later position (a from filter, or a walk begun past its first
 page), one in a walk that stops before its end (a last page with a
 nextCursor, a held-back page, pages missing or from another query), and
 every chain of a query with a to bound, is held in part: its entries and
-links are verified and it reads VERIFIED, NOT ANCHORED at best. The schema
+links are verified and it reads VERIFIED, NOT ANCHORED at best.
+
+Each page from Server 4.0.0 states the cursor it was requested with
+(exportMetadata.cursor: null on the first page, page N's nextCursor on page
+N+1), and pages that all state it are put in walk order by it. Pages that
+state none (a Server before 4.0.0) are put in walk order by what they hold
+(entry id on the bulk export, chain position on the schema chain; a page
+with no entry, as a held-back retry can be, after the page whose nextCursor
+it carries). The walk line says whether the walk ends at a null nextCursor
+and holds together up to it: the first page requested with no cursor, each
+later one with the nextCursor of the page before it, no page overlapping
+another, no chain starting above position 1 on a walk with no from bound.
+One that does not reads VERIFIED, NOT ANCHORED at best, whatever holds its
+chains, and each reason is listed. The cursors are unsigned: a page removed
+with every cursor rewritten to hide it shows where something signed names
+what it held: a chain that starts above position 1, a gap inside a chain,
+or a --checkpoints listing or --anchor-doc document of a chain the walk
+holds no entry of. On a bulk walk such a checkpoint is held to the walk's
+query (the chain set line): inside it and signed before the read, it fails
+CHECKPOINT_ROW_MISSING or ANCHOR_CHAIN_CUT; outside it (another org's or
+record's chain, a schema chain) it is not compared; one the walk cannot
+place either way holds it at VERIFIED, NOT ANCHORED. The schema
 chain is also held to the org id its entries sign and to the checkpoint key
 derived from it, and a whole walk to its first page's total and checkpoint.
 Each page states when the Server read it (exportMetadata.exportDate): a
 batched entry served on a page without its inclusion proof reads as waiting
 for its batch head when written within 300 seconds before that page's read
-time, and fails BATCH_UNATTESTED when written earlier. The verdict is the
-worst chain's. A walk that holds no entries is exit 2.
+time, and fails BATCH_UNATTESTED when written earlier. A schema-chain row's
+payload key that its statement does not sign and the Server does not write
+unsigned fails CHAIN_PAYLOAD_BINDING_MISMATCH; the unsigned ones are listed
+in a note. The verdict is the worst chain's. A walk that holds no entries is
+exit 2 (EMPTY_WALK).
+
+A result that would read trusted with nothing failed reads VERIFIED, NOT
+ANCHORED when something given cannot be judged without more input; the
+report lists each reason under "not anchored because" (JSON capped):
+walk_not_read_to_end, chain_set_undecided, or read_time_not_given (an
+anchor or listed checkpoint above the last entry held, with no --as-of).
 
 The org-read log (every read an org admin makes of another party's record,
 a leaf of a per-org RFC 9162 Merkle tree under signed tree heads):
@@ -524,40 +571,72 @@ Options:
                               platform-ops chain, signed after the anchor)
                               covers it. Every other document is listed as
                               not comparable with its reason and changes no
-                              verdict. An export judges only anchors signed at
-                              or before its anchorsJudgedThroughIat. An export
-                              walk judges through its latest page's read time
-                              less one second (a schema-chain walk through its
-                              checkpoint block when it applies one; --as-of
-                              for pages that state no read time), judges a
-                              chain it holds in part only at
-                              the positions it holds (chain_held_in_part),
-                              and reads acknowledgements from the platform-ops
-                              chain when it holds that chain whole. The
+                              verdict; those of other chains are counted on
+                              one line (--list-anchors lists each). Anchors
+                              are judged through --as-of less one second,
+                              else the artifact's own read time (an export's
+                              anchorsJudgedThroughIat, a walk's latest page
+                              read time), which is unsigned: an anchor above
+                              the last entry held that is set aside on it, or
+                              with no read time, reads VERIFIED, NOT ANCHORED
+                              at best until --as-of is given. A walk judges a
+                              chain it holds in part only at the positions it
+                              holds (chain_held_in_part), reads
+                              acknowledgements from the platform-ops chain
+                              when it holds that chain whole, and holds a
+                              document of a chain it holds no entry of to its
+                              query. A directory that holds no .json file is
+                              exit 2. The
                               bucket key a document was stored under is read
                               from its path, and the document must name it. A
                               plain sync copies the current version of each
                               key; fetch every object version to see a fork.
                               A path that cannot be read, or a file that is
                               not JSON, is exit 2.
-  --as-of <instant>           When a dump was read, as RFC 3339. Anchors
-                              signed after it are listed and not judged.
-                              Without it, an anchor above a chain's last
-                              entry is listed as not comparable. On an
-                              export walk, each page is read at its own
-                              exportMetadata.exportDate, and --as-of is
-                              when the last page was read, for pages that
-                              state no read time (a Server before 4.0.0
-                              serves those). A batched entry with no
+  --as-of <instant>           When you read the dump, the /audit-export, or
+                              the last page of a walk, as RFC 3339. Anchors
+                              and listed checkpoints signed after it are
+                              listed and not judged; one signed before it
+                              above a chain's last entry fails unless an
+                              acknowledgement accounts for it. It takes
+                              precedence over the read time the artifact
+                              states about itself, which is unsigned; without
+                              it, such an anchor holds the result at
+                              VERIFIED, NOT ANCHORED (read_time_not_given). A
+                              time
+                              earlier than the signed iat of an entry the
+                              artifact holds is exit 2, naming the entry. On
+                              an export walk, a page that states its own
+                              exportMetadata.exportDate dates its batched
+                              entries by it, and --as-of dates the pages
+                              that state none (a Server before 4.0.0 serves
+                              those). A batched entry with no
                               inclusion proof on such a page, written within
                               300 seconds before it, reads as waiting for its
                               batch head; with neither, every such entry
                               fails BATCH_UNATTESTED, and the report lists
                               them. A schema-chain page that states no read
                               time is dated by the pages' checkpoint blocks
-                              when --as-of is not given. Dump directories
-                              and export walks: an /audit-export carries its
-                              own read time.
+                              when --as-of is not given.
+  --acknowledgements <file|dir>
+                              Acknowledgements of lost history the artifact
+                              does not carry: a record export (its
+                              checkpointEvidence.acknowledgedRewinds, for a
+                              record the rewind covers), the pages of a bulk
+                              export walk under a platform key (the
+                              RESTORE_EPOCH entries of its platform-ops
+                              chain), or a JSON array of acknowledgedRewinds
+                              items; a directory is read for .json files.
+                              Repeatable. Each is verified from its own
+                              envelope, as an export's own are, and only its
+                              signed coveredFindings are read, and each is
+                              counted once beside those the artifact carries
+                              (a bulk page from Server 4.0.0 carries the ones
+                              naming its chains). A GET /v1/admin/vault/rewind
+                              response carries no signed entry and is exit 2.
+                              /audit-export files and export walks.
+  --list-anchors              List every anchor document's line, those of
+                              chains other than the artifact's included.
   --checkpoints <file>        A page of GET /v1/audit-vault/checkpoints, or a
                               JSON array of its pages. Repeatable. Export
                               walks only. Each signed checkpoint filed under a
@@ -567,7 +646,9 @@ Options:
                               CHECKPOINT_HASH_MISMATCH, and one signed before
                               the walk's read time above the last entry of a
                               chain the walk holds to its tip fails
-                              CHECKPOINT_ROW_MISSING. A
+                              CHECKPOINT_ROW_MISSING. One of a chain the walk
+                              holds no entry of is held to the walk's query
+                              (see the walk paragraph above). A
                               walk verifies each chain through the last
                               position it holds; a checkpoint of that position
                               holds the chain's end there, and a chain held
@@ -672,7 +753,10 @@ Exit codes:
      and none is evidence of tampering: confirm the current pin with the
      operator and run again with it), or entries rest on an Ed25519, ES256 or
      ES384 key no history seal covers, or an export walk holds a chain only
-     in part (the report lists each such chain and why)
+     in part (the report lists each such chain and why), or a result is held
+     at not anchored for a reason it lists under "not anchored because" (a
+     walk not read to its end, a chain set it cannot place, an anchor above
+     the last entry held with no --as-of)
   4  COULD NOT VERIFY: the input was read, this host refused to compute
      some of its signatures, and it would be valid if the checks this host
      refused had verified; no entry was refuted (JSON verdict
@@ -717,6 +801,8 @@ export interface TextReportOptions {
   federationKeysSupplied?: boolean;
   /** The count the caller passed with `--expected-entry-count`, if any. */
   expectedEntryCount?: number;
+  /** `--list-anchors`: list every anchor document's line, those of other chains included. */
+  listAnchors?: boolean;
 }
 
 /**
@@ -918,12 +1004,18 @@ export function wrapped(text: string, indent: string, width = 96): string[] {
   return lines;
 }
 
+/** A list item wrapped with a hanging indent: continuation lines sit under its text. */
+export function hanging(text: string, indent: string, width = 96): string[] {
+  const [first = '', ...rest] = wrapped(text, indent, width);
+  return rest.length === 0 ? [first] : [first, ...wrapped(rest.map((l) => l.trim()).join(' '), `${indent}  `, width)];
+}
+
 /**
  * The headline. `unanchored` gets its own words so that a run which found
  * nothing wrong but anchored nothing can never be read, or grepped, as a
  * trusted PASS.
  */
-export function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, valid: boolean, uncomputable: Uncomputable, unsealedKeyCount = 0): string[] {
+export function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustReport, valid: boolean, uncomputable: Uncomputable, unsealedKeyCount = 0, capped: readonly VerdictCap[] = []): string[] {
   if (verdict === 'trusted') {
     return [
       `[PASS] AGLedger offline verification (${kind})`,
@@ -962,6 +1054,12 @@ export function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustRepor
       '  keys of its own. NOT a trusted verdict. Check that the pin is this Server\'s vault key.',
     ];
   }
+  if (capped.length > 0 && keyTrust.status === 'walked') {
+    return [
+      `[VERIFIED, NOT ANCHORED] AGLedger offline verification (${kind})`,
+      ...wrapped(`Nothing failed, and every signature checked here verified under a key the --trust-anchor reaches, but this is NOT a trusted verdict: ${capSummary(capped)} Each is listed under "not anchored because" below.`, '  '),
+    ];
+  }
   if (unsealedKeyCount > 0) {
     return [
       `[VERIFIED, NOT ANCHORED] AGLedger offline verification (${kind})`,
@@ -986,6 +1084,28 @@ export function headline(verdict: Verdict, kind: string, keyTrust: KeyTrustRepor
     '  Server\'s database alone would verify. Ask the operator for the SPKI digest of a vault',
     '  key (the installer prints it; signing-key-digest.js derives it from any key) and',
     '  re-run with --trust-anchor sha256:<hex>.',
+  ];
+}
+
+/** One sentence naming what holds a result at not anchored. */
+export function capSummary(capped: readonly VerdictCap[]): string {
+  const by = new Set(capped.map((c) => c.reason));
+  const parts = [
+    by.has('walk_not_read_to_end') ? 'the walk does not end at a null nextCursor, or shows a page missing' : null,
+    by.has('chain_set_undecided') ? 'a checkpoint names a chain the walk holds no entry of, and the walk cannot place it inside or outside its query' : null,
+    by.has('read_time_not_given') ? 'an anchor or listed checkpoint signs a position above the last entry held, and only the time you read the artifact (--as-of) tells entries written since from a cut' : null,
+  ].filter((x) => x !== null);
+  return `${parts.join('; and ')}.`;
+}
+
+/** The "not anchored because" lines of a report: each cap's sentence. Callers pass none unless the verdict is unanchored. */
+export function capLines(capped: readonly VerdictCap[], indent = '  '): string[] {
+  if (capped.length === 0) return [];
+  const shown = capped.slice(0, 20);
+  return [
+    `${indent}not anchored because: ${capped.length === 1 ? '1 reason holds' : `${capped.length} reasons hold`} this result at VERIFIED, NOT ANCHORED`,
+    ...shown.flatMap((c) => hanging(`- [${c.reason}] ${flagWording(c.detail)}`, `${indent}  `)),
+    ...(capped.length > shown.length ? [`${indent}  ... and ${capped.length - shown.length} more not shown (--report-format json lists every one)`] : []),
   ];
 }
 
@@ -1039,7 +1159,8 @@ function accountedChainName(a: AccountedEntry): string {
 
 export function formatDumpReportText(report: VerifyReport, options: TextReportOptions = {}): string {
   const lines: string[] = [];
-  lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.uncomputable, report.vault.unsealedKeys.length));
+  lines.push(...headline(report.verdict, 'dump', report.keyTrust, report.ok, report.uncomputable, report.vault.unsealedKeys.length, report.capped));
+  lines.push(...capLines(report.verdict === 'unanchored' ? report.capped : []));
   const stale = pinPredatesUpgrade(report.verdict, report.keyTrust, report.ok);
   const mark = consequenceMark(report.verdict, report.keyTrust, report.ok, report.uncomputable);
   const fromStalePin = (count: number) => (stale && count > 0 ? ` (each ${FROM_STALE_PIN})` : '');
@@ -1094,7 +1215,7 @@ export function formatDumpReportText(report: VerifyReport, options: TextReportOp
     const withheld = report.vault.accountedCheckpointCount - report.vault.accountedCheckpoints.length;
     if (withheld > 0) lines.push(`    ... and ${withheld} more not shown (${report.vault.accountedCheckpointCount} total)`);
   }
-  lines.push(...dumpAnchorLines(report.vault.anchors));
+  lines.push(...dumpAnchorLines(report.vault.anchors, options.listAnchors ?? false));
   lines.push('');
   lines.push('org_admin_reads chain');
   lines.push(`  orgs             : ${report.orgAdminReads.orgCount}`);
@@ -1122,14 +1243,15 @@ export function formatExportReportText(
   options: TextReportOptions = {},
 ): string {
   const lines: string[] = [];
-  lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.uncomputable, result.historySeal.unsealedKeys.length));
+  lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.uncomputable, result.historySeal.unsealedKeys.length, result.capped));
   lines.push('');
   lines.push(`  record            : ${result.recordId}`);
   lines.push(`  entries           : ${result.verifiedEntries}/${result.totalEntries} verified`);
-  lines.push(`  entry count       : ${entryCountSummary(result.entryCount, result.totalEntries, options.expectedEntryCount)}`);
+  lines.push(`  entry count       : ${entryCountSummary(result.entryCount, result.totalEntries, options.expectedEntryCount, result.checkpointEvidence)}`);
   lines.push(`  checkpoint        : ${checkpointSummary(result.checkpointEvidence)}`);
   lines.push(`  receipts          : ${receiptsSummary(result.receipts)}`);
-  lines.push(...exportEvidenceLines(result));
+  lines.push(...exportEvidenceLines(result, options.listAnchors ?? false));
+  lines.push(...capLines(result.verdict === 'unanchored' ? result.capped : []));
   lines.push(
     `  signature coverage: signed=${result.signatureCoverage.signed} unsigned=${result.signatureCoverage.unsigned} skipped=${result.signatureCoverage.skipped}${exportBatchedSuffix(result.signatureCoverage)}`,
   );
@@ -1196,21 +1318,27 @@ export function formatExportReportText(
  * verifies entry by entry, so the reader is told which stated count, if any,
  * stood behind the number above.
  */
-function entryCountSummary(count: VerifyExportResult['entryCount'], held: number, supplied?: number): string {
+function entryCountSummary(count: VerifyExportResult['entryCount'], held: number, supplied: number | undefined, checkpoint: VerifyExportResult['checkpointEvidence']): string {
   if (supplied !== undefined) {
     return held === supplied
       ? `held to the ${supplied} given with --expected-entry-count`
       : `${held} where --expected-entry-count gives ${supplied}`;
   }
+  // Only a signed checkpoint holds a count; the export's own expectedEntries is unsigned.
+  if (checkpoint.state === 'verified' && checkpoint.position !== null) {
+    return held < checkpoint.position
+      ? `${held} where the signed checkpoint at position ${checkpoint.position} anchors ${checkpoint.position}`
+      : `held to the signed checkpoint at position ${checkpoint.position}; ${held - checkpoint.position} newer than it`;
+  }
   if (count.expectedEntries !== null) {
     return held < count.expectedEntries
-      ? `${held} where the checkpoint at position ${count.expectedEntries} anchors ${count.expectedEntries}`
-      : `held to the checkpoint at position ${count.expectedEntries}; ${held - count.expectedEntries} newer than it`;
+      ? `${held} where the export states expectedEntries ${count.expectedEntries}, unsigned: no signed checkpoint here holds it`
+      : `${held}; the export states expectedEntries ${count.expectedEntries}, unsigned: no signed checkpoint here holds the count, so a chain cut from the end with it edited would pass. Hold it to a count you took out of band with --expected-entry-count`;
   }
   if (count.statedEntries !== null) {
     return held < count.statedEntries
       ? `${held} where the export states ${count.statedEntries}; it names no checkpoint for this record yet`
-      : `held to the ${count.statedEntries} the export states; it names no checkpoint for this record yet`;
+      : `${held}, as the export states, unsigned; it names no checkpoint for this record yet, so a chain cut from the end with the count edited would pass. Hold it to a count you took out of band with --expected-entry-count`;
   }
   return 'the file\'s own; the export states no count and names no checkpoint, so a chain cut from the end would pass. Hold it to a count you took out of band with --expected-entry-count';
 }
@@ -1316,6 +1444,9 @@ const OPTION_FLAGS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\ballowAfterRetirement\b/g, '--allow-after-retirement'],
   [/\bexpectedEntryCount\b/g, '--expected-entry-count'],
   [/\banchorDocuments\b/g, '--anchor-doc'],
+  [/\bas exportDate\b/g, 'with --as-of'],
+  [/(?<![.\w])exportDate\b/g, '--as-of'],
+  [/\(acknowledgements\)/g, '(--acknowledgements)'],
   [/\bcomplianceRecords\b/g, '--compliance-record'],
 ];
 
@@ -1349,6 +1480,10 @@ export function exportResultWithFlags(result: VerifyExportResult): VerifyExportR
     ...(result.brokenAt ? { brokenAt: detail(result.brokenAt) } : {}),
     entries: result.entries.map(detail),
     keyTrust: keyTrustWithFlags(result.keyTrust),
+    capped: result.capped.map(detail),
+    anchors: { ...result.anchors, verdicts: result.anchors.verdicts.map(detail), findings: result.anchors.findings.map(detail) },
+    acknowledgedRewinds: { ...result.acknowledgedRewinds, items: result.acknowledgedRewinds.items.map(detail) },
+    suppliedAcknowledgements: { ...result.suppliedAcknowledgements, items: result.suppliedAcknowledgements.items.map(detail) },
   };
 }
 
@@ -1358,8 +1493,14 @@ export function dumpReportWithFlags(report: VerifyReport): VerifyReport {
   return {
     ...report,
     keyTrust: keyTrustWithFlags(report.keyTrust),
+    capped: report.capped.map((c) => ({ ...c, detail: flagWording(c.detail) })),
     vault: {
       ...report.vault,
+      anchors: report.vault.anchors === null ? null : {
+        ...report.vault.anchors,
+        verdicts: report.vault.anchors.verdicts.map((v) => ({ ...v, detail: flagWording(v.detail) })),
+        capped: report.vault.anchors.capped.map(flagWording),
+      },
       failures: report.vault.failures.map(failure),
       accounted: report.vault.accounted.map((a) => ({ ...a, detail: flagWording(a.detail) })),
       accountedCheckpoints: report.vault.accountedCheckpoints.map((a) => ({ ...a, detail: flagWording(a.detail) })),
@@ -1538,6 +1679,13 @@ export function runCli(argv: readonly string[]): CliResult {
     anchorDocuments = loaded;
   }
 
+  let acknowledgements: AcknowledgementFiles | undefined;
+  if (parsed.acknowledgements.length > 0) {
+    const loaded = loadAcknowledgements(parsed.acknowledgements);
+    if (typeof loaded === 'string') return cannotVerify(loaded, parsed.reportFormat);
+    acknowledgements = loaded;
+  }
+
   // The org-read log: a tree head, an inclusion proof against one, or pages
   // of its two listings.
   const readLog = readLogFiles(parsed.targets);
@@ -1550,7 +1698,7 @@ export function runCli(argv: readonly string[]): CliResult {
   // Page files of the bulk or schema-chain export, or a directory of them.
   const walk = exportWalkFiles(parsed.targets);
   if (typeof walk === 'string') return cannotVerify(walk, parsed.reportFormat);
-  if (walk !== null) return verifyWalkCli(walk, parsed, { trustAnchors, distrustedKeys, agentKeys, federationKeys, anchorDocuments });
+  if (walk !== null) return verifyWalkCli(walk, parsed, { trustAnchors, distrustedKeys, agentKeys, federationKeys, anchorDocuments, acknowledgements });
   if (parsed.checkpoints.length > 0) {
     return cannotVerify('--checkpoints applies to export walks (pages of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export); a dump carries its own checkpoints, and an /audit-export embeds its chain\'s latest.', parsed.reportFormat);
   }
@@ -1565,6 +1713,9 @@ export function runCli(argv: readonly string[]): CliResult {
     }
     const asOfError = parsed.asOf === null ? null : checkAsOf(parsed.asOf);
     if (asOfError !== null) return cannotVerify(asOfError, parsed.reportFormat);
+    if (parsed.acknowledgements.length > 0) {
+      return cannotVerify('--acknowledgements applies to /audit-export files and export walks; a dump holds the platform-ops chain whose RESTORE_EPOCH entries are the acknowledgements, verified with their links.', parsed.reportFormat);
+    }
     if (parsed.expectedEntryCount !== null) {
       return cannotVerify(
         '--expected-entry-count applies to /audit-export files and schema-chain walks; a dump holds every chain of the installation, each held to its own checkpoints.',
@@ -1602,13 +1753,12 @@ export function runCli(argv: readonly string[]): CliResult {
     const stdout =
       parsed.reportFormat === 'json'
         ? JSON.stringify(report, null, 2) + '\n'
-        : formatDumpReportText(report, { agentKeysSupplied: agentKeys !== undefined, federationKeysSupplied: federationKeys !== undefined }) + '\n';
+        : formatDumpReportText(report, { agentKeysSupplied: agentKeys !== undefined, federationKeysSupplied: federationKeys !== undefined, listAnchors: parsed.listAnchors }) + '\n';
     return { exitCode: exitCodeFor(report.verdict, trustAnchors.length > 0), stdout, stderr: '' };
   }
 
-  if (parsed.asOf !== null) {
-    return cannotVerify('--as-of applies to dump directories and export walks; an /audit-export carries its own read time (checkpointEvidence.anchorsJudgedThroughIat).', parsed.reportFormat);
-  }
+  const exportAsOfError = parsed.asOf === null ? null : checkAsOf(parsed.asOf);
+  if (exportAsOfError !== null) return cannotVerify(exportAsOfError, parsed.reportFormat);
   let complianceRecords: ComplianceRecordInput[] | undefined;
   if (parsed.complianceRecords.length > 0) {
     const loaded = loadComplianceRecords(parsed.complianceRecords);
@@ -1691,6 +1841,8 @@ export function runCli(argv: readonly string[]): CliResult {
       ...(parsed.expectedEntryCount !== null ? { expectedEntryCount: parsed.expectedEntryCount } : {}),
       ...(anchorDocuments !== undefined ? { anchorDocuments } : {}),
       ...(complianceRecords !== undefined ? { complianceRecords } : {}),
+      ...(parsed.asOf !== null ? { exportDate: parsed.asOf } : {}),
+      ...(acknowledgements !== undefined ? { acknowledgements: acknowledgements.documents } : {}),
     });
   } catch (err) {
     if (err instanceof TypeError) {
@@ -1698,7 +1850,7 @@ export function runCli(argv: readonly string[]): CliResult {
       return cannotVerify(
         keysFileRefused
           ? `${err.message}\nThe --keys file must be a {keyId: SPKI-DER-base64} map or a list of {keyId, publicKey, ...} entries (the .data list from /v1/verification-keys).`
-          : `${parsed.target}: ${flagMessage(err.message)}`,
+          : acknowledgementRefusal(err.message, acknowledgements?.files) ?? `${parsed.target}: ${flagWording(flagMessage(err.message)).replace(/^verifyAuditExport: /, '')}`,
         parsed.reportFormat,
       );
     }
@@ -1715,6 +1867,7 @@ export function runCli(argv: readonly string[]): CliResult {
           agentKeysSupplied: agentKeys !== undefined,
           federationKeysSupplied: federationKeys !== undefined,
           ...(parsed.expectedEntryCount !== null ? { expectedEntryCount: parsed.expectedEntryCount } : {}),
+          listAnchors: parsed.listAnchors,
         }) + '\n';
   return { exitCode: exitCodeFor(verdict, trustAnchors.length > 0), stdout, stderr: '' };
 }

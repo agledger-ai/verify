@@ -153,7 +153,8 @@ describe('agledger-verify --anchor-doc, --as-of and --compliance-record', () => 
     expect(r.stdout).toContain('broken at: [ANCHOR_CHAIN_CUT]');
     const plain = run(dumpDir, '--anchor-doc', root);
     expect(plain.code).toBe(0);
-    expect(plain.stdout).toContain('Give --as-of to judge it.');
+    expect(plain.stdout).toContain('Give the time the artifact was read with --as-of to judge it.');
+    expect(plain.stdout).toContain('- [read_time_not_given] ');
   });
 
   it('reads the bucket key from the path and lists a document filed under another key as key_mismatch', () => {
@@ -180,7 +181,19 @@ describe('agledger-verify --anchor-doc, --as-of and --compliance-record', () => 
     expect(run(dumpDir, '--as-of', 'yesterday').code).toBe(2);
     expect(run(dumpDir, '--compliance-record', write('cr.json', {})).code).toBe(2);
     const exp = write('export.json', exportUnder(key));
-    expect(run(exp, '--as-of', AS_OF).code).toBe(2);
+    // An --as-of earlier than the entries the export holds names the entry.
+    const early = run(exp, '--as-of', AS_OF);
+    expect(early.code).toBe(2);
+    expect(early.stderr).toMatch(/--as-of 2026-03-01T00:00:00Z is earlier than the entry at position 1, signed at iat/);
+    expect(run(dumpDir, '--acknowledgements', write('ack.json', [])).stderr).toMatch(/^--acknowledgements applies to \/audit-export files and export walks/);
+    const empty = join(tmp, 'empty-dir');
+    mkdirSync(empty, { recursive: true });
+    expect(run(exp, '--anchor-doc', empty).stderr).toMatch(/^--anchor-doc .* is a directory that holds no \.json file, so no anchor document was read/);
+    expect(run(exp, '--acknowledgements', empty).stderr).toMatch(/^--acknowledgements .* is a directory that holds no \.json file/);
+    const rewind = write('rewind.json', { blocked: false, openFindings: [] });
+    const refused = run(exp, '--acknowledgements', rewind);
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toMatch(new RegExp(`^--acknowledgements ${rewind} is a GET /v1/admin/vault/rewind response`));
     expect(run(exp, '--compliance-record', write('cr-bad.json', { id: 'x' })).code).toBe(2);
     expect(run(exp, '--compliance-record', join(tmp, 'missing.json')).code).toBe(2);
   });
@@ -209,6 +222,38 @@ describe('agledger-verify --anchor-doc, --as-of and --compliance-record', () => 
       const late = run(file, '--anchor-doc', write('exp-late.json', anchorDoc(key, exportSpec({ position: 9, tip: hex('e'), iat: judged + 1 }))));
       expect(late.code).toBe(0);
       expect(late.stdout).toContain('signed_after_read');
+    });
+
+    it('holds an anchor above the last entry, set aside on the export\'s own read time, at not anchored until --as-of judges it', () => {
+      const late = write('exp-late-2.json', anchorDoc(key, exportSpec({ position: 9, tip: hex('e'), iat: judged + 1 })));
+      const capped = run(file, '--anchor-doc', late, '-f', 'json');
+      expect(JSON.parse(capped.stdout)).toMatchObject({ verdict: 'unanchored', valid: true, capped: [{ reason: 'read_time_not_given' }] });
+      expect(run(file, '--anchor-doc', late).stdout).toMatch(/not anchored because: 1 reason holds this result at VERIFIED, NOT ANCHORED\n {4}- \[read_time_not_given\] /);
+      // Read before the anchor was signed: set aside, nothing holds the verdict.
+      const before = new Date((judged + 1) * 1000).toISOString();
+      expect(JSON.parse(run(file, '--anchor-doc', late, '--as-of', before, '-f', 'json').stdout)).toMatchObject({ verdict: 'unanchored', capped: [] });
+      // Read after it: the anchor shows a cut.
+      const after = new Date((judged + 60) * 1000).toISOString();
+      const cut = run(file, '--anchor-doc', late, '--as-of', after);
+      expect(cut.code).toBe(1);
+      expect(cut.stdout).toContain('[ANCHOR_CHAIN_CUT]');
+    });
+
+    it('counts the documents of other chains on one line unless --list-anchors', () => {
+      const dir = join(tmp, 'other-chains');
+      writeAnchorTree(dir, [anchorDoc(key, exportSpec()), anchorDoc(key, exportSpec({ chainKey: stableUuidFromString('elsewhere-1') })), anchorDoc(key, exportSpec({ chainKey: stableUuidFromString('elsewhere-2') }))]);
+      const counted = run(file, '--anchor-doc', dir).stdout;
+      expect(counted).toContain('[not comparable, other_chain] 2 document(s) are checkpoints of 2 other chain(s), not compared with this one (--list-anchors lists each)');
+      const listed = run(file, '--anchor-doc', dir, '--list-anchors').stdout;
+      expect(listed.match(/\[not comparable, other_chain\]/g)).toHaveLength(2);
+      expect(listed).not.toContain('--list-anchors lists each');
+    });
+
+    it('names compliance records of another record in the text report', () => {
+      const other = write('cr-other.json', { id: '7f0c7a0e-8d77-4d0e-9d7a-1f6b2a3c4d5f', recordId: stableUuidFromString('another-record'), recordType: 'risk_assessment', attestation: {}, attestedBy: 'x', attestedAt: '2026-12-03T08:11:44.300Z', createdAt: '2026-12-03T08:11:44.300Z' });
+      const r = run(file, '--compliance-record', other);
+      expect(r.stdout).toContain('1 compliance record(s) given with --compliance-record belong to another record, and were not held to this one:');
+      expect(r.stdout).toContain(`[other record] compliance record 7f0c7a0e-8d77-4d0e-9d7a-1f6b2a3c4d5f belongs to record ${stableUuidFromString('another-record')}; not judged here`);
     });
 
     it('exits 1 on a compliance record of this record that no entry names', () => {

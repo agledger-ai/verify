@@ -57,6 +57,8 @@ function exportResult(overrides: Partial<VerifyExportResult> = {}): VerifyExport
     receipts: { present: 0, verified: 0 },
     checkpointCoverage: { applicability: 'skipped_no_input', checked: [] },
     acknowledgedRewinds: { applicability: 'skipped_no_input', present: 0, verified: 0, items: [], linkChecked: false },
+    suppliedAcknowledgements: { applicability: 'skipped_no_input', present: 0, verified: 0, items: [], linkChecked: false },
+    capped: [],
     anchors: { applicability: 'skipped_no_input', chainKey: 'r', judgedThroughIat: null, verdicts: [], counts: { agree: 0, disagree: 0, accounted: 0, notComparable: 0 }, findings: [], embeddedCheckpoint: null },
     attestations: { applicability: 'skipped_no_input', entries: [], otherRecords: [] },
     keyTrust: reportKeyTrust(new Map(), null, null),
@@ -127,6 +129,8 @@ describe('parseArgs', () => {
     expectedEntryCount: null,
     anchorDocs: [],
     asOf: null,
+    acknowledgements: [],
+    listAnchors: false,
     complianceRecords: [],
     checkpoints: [],
     proof: null,
@@ -256,15 +260,21 @@ describe('formatDumpReportText', () => {
 
 describe('formatExportReportText: what the entry count was held to', () => {
   const line = (text: string) => text.split('\n').find((l) => l.includes('entry count'));
-  it('names the checkpoint position, the stated count, or neither', () => {
-    expect(line(formatExportReportText(exportResult({ totalEntries: 9, entryCount: { expectedEntries: 7, statedEntries: 9 } }))))
-      .toContain('held to the checkpoint at position 7; 2 newer than it');
+  it('holds the count to a signed checkpoint only, and calls a stated count unsigned', () => {
+    const signed = { position: 7, state: 'verified' } as const;
+    expect(line(formatExportReportText(exportResult({ totalEntries: 9, entryCount: { expectedEntries: 7, statedEntries: 9 }, checkpointEvidence: signed }))))
+      .toContain('held to the signed checkpoint at position 7; 2 newer than it');
+    expect(line(formatExportReportText(exportResult({ valid: false, totalEntries: 4, entryCount: { expectedEntries: 7, statedEntries: 7 }, checkpointEvidence: signed }))))
+      .toContain('4 where the signed checkpoint at position 7 anchors 7');
+    // No checkpoint embedded: expectedEntries is the export's own word.
+    expect(line(formatExportReportText(exportResult({ totalEntries: 7, entryCount: { expectedEntries: 7, statedEntries: 7 } }))))
+      .toContain('7; the export states expectedEntries 7, unsigned: no signed checkpoint here holds the count');
+    expect(line(formatExportReportText(exportResult({ valid: false, totalEntries: 4, entryCount: { expectedEntries: 7, statedEntries: 7 } }))))
+      .toContain('4 where the export states expectedEntries 7, unsigned');
     expect(line(formatExportReportText(exportResult({ totalEntries: 9, entryCount: { expectedEntries: null, statedEntries: 9 } }))))
-      .toContain('held to the 9 the export states; it names no checkpoint for this record yet');
+      .toContain('9, as the export states, unsigned; it names no checkpoint for this record yet');
     expect(line(formatExportReportText(exportResult())))
       .toContain("the file's own");
-    expect(line(formatExportReportText(exportResult({ valid: false, totalEntries: 4, entryCount: { expectedEntries: 7, statedEntries: 7 } }))))
-      .toContain('4 where the checkpoint at position 7 anchors 7');
     expect(line(formatExportReportText(exportResult({ valid: false, totalEntries: 6, entryCount: { expectedEntries: null, statedEntries: 9 } }))))
       .toContain('6 where the export states 9');
   });
@@ -730,6 +740,7 @@ describe('dumpReportWithFlags', () => {
     const report = {
       ok: false,
       verdict: 'failed' as const,
+      capped: [{ reason: 'read_time_not_given' as const, detail: 'give it as exportDate' }],
       keyTrust: { ...keyTrust, findings: [{ code: 'KEY_CLOSURE_INVALID' as const, keyId: 'trustAnchors', statementId: 'distrustedKeys', detail: 'give distrustedKeys sha256:ab@x' }] },
       vault: {
         recordCount: 1, entryCount: 1, checkpointCount: 0, checkpointedChainCount: 0, failureCount: 1, accountedCount: 1, accountedCheckpointCount: 1, signedEntries: 0, certKeysFromChain: 0,
@@ -740,6 +751,7 @@ describe('dumpReportWithFlags', () => {
         agentSignatures: { present: 0, verified: 0 },
         sealedEntries: 0, unsealedEntries: 1, historySealCount: 0,
         unsealedKeys: [{ keyId: 'trustAnchors', detail: 'not sealed; pin it in trustAnchors' }],
+        anchors: null,
       },
       orgAdminReads: {
         orgCount: 1, leafCount: 0, checkpointCount: 0, witnessCosignedCheckpoints: [], failureCount: 1, accountedCount: 1,
@@ -758,6 +770,7 @@ describe('dumpReportWithFlags', () => {
     expect(out.vault.accountedCheckpoints[0]).toMatchObject({ recordId: 'distrustedKeys', keyId: 'agentKeys', detail: 'which --distrusted-key names' });
     expect(out.vault.unsealedKeys[0]).toEqual({ keyId: 'trustAnchors', detail: 'not sealed; pin it with --trust-anchor' });
     expect(out.orgAdminReads.accounted[0]).toEqual({ code: 'CHAIN_SIGNED_BY_DISTRUSTED_KEY', orgId: 'trustAnchors', kind: 'leaf', at: 0, keyId: 'agentKeys', detail: 'which --distrusted-key names' });
+    expect(out.capped[0]).toEqual({ reason: 'read_time_not_given', detail: 'give it with --as-of' });
   });
 });
 

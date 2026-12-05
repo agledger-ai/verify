@@ -81,6 +81,8 @@ import {
   placeInKeyWindow,
   reportKeyTrust,
   sealedVerdict,
+  capVerdict,
+  type VerdictCap,
   settleKeyTrust,
   trustKeyFromDumpRow,
   isVerifyingAsIfHostComputed,
@@ -1478,7 +1480,8 @@ export function assembleReport(
   // reached only there.
   let rerun: VerifyReport | null = null;
   let pinUnmet = false;
-  const verdict: Verdict = isVerifyingAsIfHostComputed()
+  const capped: VerdictCap[] = (vault.anchors?.capped ?? []).map((detail) => ({ reason: 'read_time_not_given' as const, detail }));
+  const uncappedVerdict: Verdict = isVerifyingAsIfHostComputed()
     ? (failed ? 'failed' : 'unanchored')
     : unverifiableVerdict(
       {
@@ -1499,6 +1502,7 @@ export function assembleReport(
       },
       () => sealedVerdict(verdictOf({ valid: !failed, keyTrust }, passesUnpinned, passesPinnedOn), { unsealed: vault.unsealedKeys.length }),
     );
+  const verdict = capVerdict(uncappedVerdict, capped);
   const findingAsFailure = (f: KeyTrustReport['findings'][number]): Failure => ({
     code: f.code,
     message: f.detail,
@@ -1521,6 +1525,7 @@ export function assembleReport(
     ok: !failed,
     verdict,
     brokenAt,
+    capped,
     uncomputable: {
       count: uncomputableCount,
       algorithms,

@@ -74,7 +74,9 @@ describe('a bulk export walk', () => {
     expect(r.stderr).toBe('');
     expect(r.exitCode).toBe(EXIT_OK);
     expect(r.stdout).toMatch(/^\[PASS\] AGLedger offline verification \(bulk export walk\)/);
-    expect(r.stdout).toContain('  pages             : 2 in 2 files, ordered by their first entry');
+    expect(r.stdout).toContain('  pages             : 2 in 2 files, put in walk order by what they hold');
+    expect(r.stdout).toContain('  walk              : ends at a null nextCursor, and nothing in the pages shows one missing.');
+    expect(r.stdout).not.toMatch(/complete|where it began/);
     expect(r.stdout).toContain('  entries           : 69/69 verified');
     expect(r.stdout).toContain('  chains            : 26 (26 whole, 0 held in part): 26 trusted');
   });
@@ -83,8 +85,8 @@ describe('a bulk export walk', () => {
     const d = copyOf('bulk-ndjson');
     const r = runCli([d, '--trust-anchor', PIN, '--report-format', 'json']);
     expect(r.exitCode).toBe(EXIT_OK);
-    const report = JSON.parse(r.stdout) as { verdict: string; kind: string; files: string[]; walk: { complete: boolean }; chains: unknown[] };
-    expect(report).toMatchObject({ verdict: 'trusted', kind: 'bulk', walk: { complete: true } });
+    const report = JSON.parse(r.stdout) as { verdict: string; kind: string; files: string[]; walk: { endsAtNullCursor: boolean }; chains: unknown[] };
+    expect(report).toMatchObject({ verdict: 'trusted', kind: 'bulk', walk: { endsAtNullCursor: true, incomplete: [] }, capped: [] });
     expect(report.files).toEqual(filesIn(d));
     expect(report.chains).toHaveLength(26);
   });
@@ -100,10 +102,12 @@ describe('a bulk export walk', () => {
     const [first] = filesIn(copyOf('bulk-ndjson'));
     const r = runCli([first!, '--trust-anchor', PIN]);
     expect(r.exitCode).toBe(EXIT_NOT_ANCHORED);
-    expect(r.stdout).toContain('  walk              : NOT established as complete');
+    expect(r.stdout).toContain('  walk              : does NOT end at a null nextCursor, or shows a page missing (each reason\n    below), so it reads VERIFIED, NOT ANCHORED at best');
+    expect(r.stdout).toContain('  not anchored because: ');
+    expect(r.stdout).toContain('- [walk_not_read_to_end] ');
     expect(r.stdout).toContain('The last page has a nextCursor: more entries follow it.');
     expect(r.stdout).toMatch(/chains listed {5}: \d+ \(failed, could not verify, held in part/);
-    expect(r.stdout.replaceAll(/\s+/g, ' ')).toContain('but this is NOT a trusted verdict: 12 of the walk\'s 12 chains read as not anchored, 12 held only in part. Each is listed below with why.');
+    expect(r.stdout.replaceAll(/\s+/g, ' ')).toContain('but this is NOT a trusted verdict: the walk does not end at a null nextCursor, or shows a page missing. Each is listed under "not anchored because" below.');
   });
 
   it('exits 1 on an edited entry, naming its chain and position', () => {
@@ -149,12 +153,15 @@ describe('a bulk export walk', () => {
     const d = copyOf('bulk-ndjson');
     const notPage = join(dir, 'not-a-page.json');
     writeFileSync(notPage, '{"checkpointing":{}}');
+    const rewind = join(dir, 'rewind.json');
+    writeFileSync(rewind, '{"blocked":false,"openFindings":[]}');
     for (const [args, message] of [
       [['--expected-entry-count', '69'], /^--expected-entry-count holds one chain's length, and a walk of the bulk export holds many/],
       [['--as-of', 'yesterday'], /^--as-of must be an RFC 3339 instant/],
       [['--compliance-record', KEYS], /^--compliance-record applies to \/audit-export files only/],
       [['--checkpoints', notPage], /^--checkpoints .* is not a page of GET \/v1\/audit-vault\/checkpoints/],
       [['--checkpoints', '/nonexistent/checkpoints.json'], /^Cannot read --checkpoints/],
+      [['--acknowledgements', rewind], /^--acknowledgements \S+rewind\.json is a GET \/v1\/admin\/vault\/rewind response, which reports the rewind state and carries no signed RESTORE_EPOCH entry/],
     ] as const) {
       const r = runCli([d, ...args]);
       expect(r.exitCode).toBe(EXIT_CANNOT_VERIFY);
@@ -170,6 +177,18 @@ describe('a schema-chain export walk', () => {
     expect(r.stdout).toMatch(/^\[PASS\] AGLedger offline verification \(schema-chain export walk\)/);
     expect(r.stdout).toContain('  schema chain      : org 01a23f95-ffb9-7fd5-99db-01662f3642a7 (the org id the entries sign), checkpoint key aae1d7f9-6a48-87e2-9ef7-2a245584c602');
     expect(r.stdout).toContain('  server statement  : chainIntegrity true, total 8 (unsigned; read beside the verdict, not as part of it)');
+  });
+
+  it('lists the payload fields the Server writes unsigned, and fails a payload key nothing writes', () => {
+    const d = copyOf('schema-json');
+    expect(runCli([d, '--trust-anchor', PIN]).stdout.replaceAll(/\s+/g, ' ')).toMatch(/note : \d+ payload field\(s\) \(payload\.[a-zA-Z.]+(, payload\.[a-zA-Z]+)*\) are written by the Server beside the signed statement and NOT signature-covered/);
+    const [first] = filesIn(d);
+    const page = JSON.parse(readFileSync(first!, 'utf8')) as { data: Array<{ payload: Record<string, unknown> }> };
+    page.data[0]!.payload['injected'] = 'x';
+    writeFileSync(first!, JSON.stringify(page));
+    const r = runCli([d, '--trust-anchor', PIN]);
+    expect(r.exitCode).toBe(EXIT_VERIFICATION_FAILED);
+    expect(r.stdout).toContain('[CHAIN_PAYLOAD_BINDING_MISMATCH]');
   });
 
   it('holds the chain to --expected-entry-count', () => {
@@ -195,10 +214,10 @@ describe('a schema-chain export walk', () => {
     const r = runCli([d, '--trust-anchor', PIN]);
     expect(r.exitCode).toBe(EXIT_CANNOT_VERIFY);
     expect(r.stdout).toBe('');
-    expect(r.stderr).toBe(`NO VERDICT: the walk of the schema-chain export (GET /v1/audit-vault/schema-chain/export) in ${join(d, 'page-01.json')} holds no entries, so nothing was verified.\n`);
+    expect(r.stderr).toBe(`NO VERDICT [EMPTY_WALK]: the walk of the schema-chain export (GET /v1/audit-vault/schema-chain/export) in ${join(d, 'page-01.json')} holds no entries, so nothing was verified.\n`);
     const j = runCli([d, '-f', 'json']);
     expect(j.exitCode).toBe(EXIT_CANNOT_VERIFY);
-    expect(JSON.parse(j.stdout)).toMatchObject({ ok: false, error: { kind: 'input' } });
+    expect(JSON.parse(j.stdout)).toMatchObject({ ok: false, error: { kind: 'input', code: 'EMPTY_WALK' } });
   });
 });
 
@@ -207,8 +226,8 @@ describe('what is not one walk', () => {
     const bulk = filesIn(copyOf('bulk-ndjson'));
     const schema = filesIn(copyOf('schema-json'));
     expect(runCli([bulk[0]!, schema[0]!]).stderr).toMatch(/^The files hold pages of both/);
-    expect(runCli([schema[0]!, KEYS]).stderr).toMatch(/is not a page of GET \/v1\/audit-vault\/export/);
-    expect(runCli([schema[0]!, dir]).stderr).toMatch(/is a directory\. Give the page files of one walk/);
+    expect(runCli([schema[0]!, KEYS]).stderr).toBe(`Several targets are read as the pages of one walk of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export, and 1 of the 2 given is not one.\n  ${KEYS}: not a page of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export\n`);
+    expect(runCli([schema[0]!, dir]).stderr).toContain(`  ${dir}: a directory: a dump directory, or the directory of one walk's pages, is given on its own`);
     for (const args of [[bulk[0]!, schema[0]!], [schema[0]!, KEYS]]) expect(runCli(args).exitCode).toBe(EXIT_CANNOT_VERIFY);
   });
 
@@ -267,5 +286,9 @@ describe('the bin on a walk', () => {
     writeFileSync(edited, JSON.stringify(page));
     const r = run([bulk, '--trust-anchor', PIN, '--checkpoints', edited, '-f', 'json']);
     expect(r.status).toBe(EXIT_VERIFICATION_FAILED);
+    // A listed checkpoint is named by the --checkpoints file it came from.
+    expect((JSON.parse(r.stdout) as { brokenAt: { detail: string } }).brokenAt.detail).toContain(`Listed checkpoint --checkpoints ${edited} data[`);
+    // A genuine listing holds the set of chains: none it names inside the query is missing.
+    expect(JSON.parse(run([bulk, '--trust-anchor', PIN, '--checkpoints', listed, '-f', 'json']).stdout)).toMatchObject({ verdict: 'trusted', chainSet: { missing: [] } });
   });
 });

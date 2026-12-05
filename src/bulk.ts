@@ -2,9 +2,10 @@
  * The walks of the Server's two paged cross-record exports, read from page
  * files: `GET /v1/audit-vault/export` (verified with verify-core's
  * `verifyBulkExport`) and `GET /v1/audit-vault/schema-chain/export`
- * (`verifySchemaChainExport`). A walk is every page from the first to the one
- * whose nextCursor is null, saved one page per file as JSON or NDJSON, given
- * as the files or as the directory that holds them.
+ * (`verifySchemaChainExport`). A walk is the pages of one query, the last
+ * with a null nextCursor, saved one page per file as JSON or NDJSON, given as
+ * the files or as the directory that holds them, in any order: verify-core
+ * puts them in walk order by what they hold (`walk.order`).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,12 +25,14 @@ import {
   type VerifySchemaChainExportResult,
   type WalkAnchorsReport,
 } from '@agledger/verify-core';
-import { checkAsOf, verdictLine } from './anchor-inputs.js';
+import { acknowledgementRefusal, anchorVerdictLines, checkAsOf, type AcknowledgementFiles } from './anchor-inputs.js';
 import {
   cannotVerify,
+  capLines,
   consequenceMark,
   exitCodeFor,
   exportResultWithFlags,
+  hanging,
   flagWording,
   headline,
   keyTrustLines,
@@ -39,20 +42,11 @@ import {
   type ParsedArgs,
 } from './cli.js';
 
-/** One page file of a walk, and where it sorts. */
+/** One page file of a walk. */
 interface PageFile {
   path: string;
   text: string;
   kind: 'bulk' | 'schema-chain';
-  /** The first entry's id (bulk) or chain position (schema chain); null on a page with no entry. */
-  first: string | number | null;
-  /**
-   * On a page with no entry, where its `nextCursor` resumes: the entry id it
-   * resumes after (bulk) or the offset it resumes at (schema chain). A
-   * held-back page can be empty and hand back the cursor it was sent, so it
-   * sits right after the page that issued that cursor. Null when it has none.
-   */
-  resume: string | number | null;
 }
 
 /** The first non-empty line of a text, parsed, or undefined. */
@@ -68,7 +62,7 @@ function firstLine(text: string): unknown {
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** A page file's kind and first entry, or null when the text is no export page. */
+/** A page file's kind, or null when the text is no export page. */
 function readPageFile(path: string): PageFile | null {
   let text: string;
   try {
@@ -87,42 +81,14 @@ function readPageFile(path: string): PageFile | null {
     const page = pages[0];
     const kind = auditVaultExportKind(page);
     if (kind === null || !isObject(page)) return null;
-    const row = (page['data'] as unknown[])[0];
-    return { path, text, kind, first: firstOf(kind, row), resume: resumeOf(kind, page['nextCursor']) };
+    return { path, text, kind };
   }
   // NDJSON: a metadata line, then the entry lines.
   const meta = whole ?? firstLine(text);
   if (!isObject(meta) || meta['kind'] !== 'metadata' || !isObject(meta['chainMetadata'])) return null;
   const kind = auditVaultExportKind({ data: [], chainMetadata: meta['chainMetadata'] });
   if (kind === null) return null;
-  const entryLine = text.split(/\r?\n/).find((l) => l.includes('"kind":"entry"'));
-  let row: unknown;
-  try {
-    row = entryLine === undefined ? undefined : JSON.parse(entryLine);
-  } catch {
-    row = undefined;
-  }
-  return { path, text, kind, first: firstOf(kind, row), resume: resumeOf(kind, meta['nextCursor']) };
-}
-
-/** Where a page's `nextCursor` resumes: the entry id after which (bulk) or the offset at which (schema chain); null when it does not decode. */
-function resumeOf(kind: PageFile['kind'], cursor: unknown): string | number | null {
-  if (typeof cursor !== 'string' || cursor === '') return null;
-  let value: unknown;
-  try {
-    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-  } catch {
-    return null;
-  }
-  if (!isObject(value)) return null;
-  if (kind === 'bulk') return typeof value['after_id'] === 'string' ? value['after_id'].toLowerCase() : null;
-  return typeof value['offset'] === 'number' ? value['offset'] : null;
-}
-
-function firstOf(kind: PageFile['kind'], row: unknown): string | number | null {
-  if (!isObject(row)) return null;
-  if (kind === 'bulk') return typeof row['id'] === 'string' ? row['id'].toLowerCase() : null;
-  return typeof row['chainPosition'] === 'number' ? row['chainPosition'] : null;
+  return { path, text, kind };
 }
 
 function isDirectory(path: string): boolean {
@@ -133,10 +99,11 @@ function isDirectory(path: string): boolean {
   }
 }
 
-/** The page files of a directory: every .json and .ndjson file directly in it. */
+/** The page files of a directory: every .json and .ndjson file directly in it, by name. */
 function pageFilesIn(dir: string): string[] {
   return readdirSync(dir)
     .filter((f) => /\.(json|ndjson)$/i.test(f))
+    .sort()
     .map((f) => join(dir, f))
     .filter((p) => !isDirectory(p));
 }
@@ -158,45 +125,56 @@ export function exportWalkFiles(targets: readonly string[]): PageFile[] | string
       if (pages.length < read.length) {
         return `${target} holds export page files and ${read.length - pages.length} .json or .ndjson file(s) that are not pages of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export. Give a directory that holds one walk's pages and nothing else.`;
       }
-      return ordered(pages);
+      return oneKind(pages);
     }
     const page = readPageFile(target);
     return page === null ? null : [page];
   }
   const pages: PageFile[] = [];
+  const missing: string[] = [];
+  const refused: Array<{ path: string; what: string }> = [];
   for (const target of targets) {
-    if (isDirectory(target)) return `${target} is a directory. Give the page files of one walk, or the one directory that holds them.`;
-    if (!existsSync(target)) return `Cannot read ${target}: no such file or directory.`;
+    if (isDirectory(target)) {
+      refused.push({ path: target, what: 'a directory: a dump directory, or the directory of one walk\'s pages, is given on its own' });
+      continue;
+    }
+    if (!existsSync(target)) {
+      missing.push(target);
+      continue;
+    }
     const page = readPageFile(target);
-    if (page === null) return `${target} is not a page of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export. Several targets are read as the pages of one walk.`;
-    pages.push(page);
+    if (page === null) refused.push({ path: target, what: targetKind(target) });
+    else pages.push(page);
   }
-  return ordered(pages);
+  if (missing.length === 0 && refused.length === 0) return oneKind(pages);
+  const lines = [
+    pages.length > 0
+      ? `Several targets are read as the pages of one walk of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export, and ${missing.length + refused.length} of the ${targets.length} given ${missing.length + refused.length === 1 ? 'is not one' : 'are not'}.`
+      : `Each of these targets is verified on its own: run agledger-verify once for each record export, dump directory or walk. Several targets are read only as the pages of one walk.`,
+    ...refused.map((r) => `  ${r.path}: ${r.what}`),
+    ...missing.map((m) => `  ${m}: no such file or directory`),
+  ];
+  return lines.join('\n');
 }
 
-/**
- * The pages in walk order, taken from what they hold, not from their names:
- * the bulk export is served in entry-id order and the schema chain in
- * position order. A page with no entry sits where its `nextCursor` resumes,
- * after the page that issued that cursor (a held-back page, empty, hands
- * back the cursor it was sent). A page with no entry and no cursor sorts
- * last.
- */
-function ordered(pages: PageFile[]): PageFile[] | string {
+/** What a target that is no walk page is, for the line that refuses it. */
+function targetKind(path: string): string {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(path, 'utf-8'));
+  } catch {
+    return 'not JSON or NDJSON';
+  }
+  if (isObject(doc) && isObject(doc['exportMetadata']) && Array.isArray(doc['entries'])) return 'a record export (GET /v1/records/{id}/audit-export), verified on its own';
+  return 'not a page of GET /v1/audit-vault/export or GET /v1/audit-vault/schema-chain/export';
+}
+
+function oneKind(pages: PageFile[]): PageFile[] | string {
   const kinds = new Set(pages.map((p) => p.kind));
   if (kinds.size > 1) {
     return 'The files hold pages of both GET /v1/audit-vault/export and GET /v1/audit-vault/schema-chain/export. Verify each walk on its own.';
   }
-  const key = (p: PageFile): { at: string | number; rank: number } | null =>
-    p.first !== null ? { at: p.first, rank: 0 } : p.resume !== null ? { at: p.resume, rank: 1 } : null;
-  return [...pages].sort((a, b) => {
-    const ka = key(a);
-    const kb = key(b);
-    if (ka === null || kb === null) return ka === kb ? a.path.localeCompare(b.path) : ka === null ? 1 : -1;
-    if (ka.at !== kb.at) return ka.at < kb.at ? -1 : 1;
-    if (ka.rank !== kb.rank) return ka.rank - kb.rank;
-    return a.path.localeCompare(b.path);
-  });
+  return pages;
 }
 
 /** What runCli has already read and checked from the flags. */
@@ -207,11 +185,18 @@ export interface WalkInputs {
   federationKeys: FederationKeyEntry[] | undefined;
   /** `--anchor-doc` documents, read. */
   anchorDocuments: AnchorDocumentInput[] | undefined;
+  /** `--acknowledgements` documents, read. */
+  acknowledgements?: AcknowledgementFiles | undefined;
 }
 
-/** Read each `--checkpoints` file (a GET /v1/audit-vault/checkpoints page, or an array of pages), or the usage-error message. */
-function loadCheckpointPages(paths: readonly string[]): VaultCheckpointsPage[] | string {
+/**
+ * Read each `--checkpoints` file (a GET /v1/audit-vault/checkpoints page, or
+ * an array of pages), or the usage-error message. `sources` names each page
+ * by the file it came from, as the report names it.
+ */
+function loadCheckpointPages(paths: readonly string[]): { pages: VaultCheckpointsPage[]; sources: string[] } | string {
   const out: VaultCheckpointsPage[] = [];
+  const sources: string[] = [];
   for (const path of paths) {
     let doc: unknown;
     try {
@@ -220,26 +205,33 @@ function loadCheckpointPages(paths: readonly string[]): VaultCheckpointsPage[] |
       return `Cannot read --checkpoints ${path}: ${(err as Error).message}`;
     }
     const pages = Array.isArray(doc) ? doc : [doc];
-    for (const page of pages) {
+    for (const [k, page] of pages.entries()) {
       if (!isObject(page) || !Array.isArray(page['data'])) {
         return `--checkpoints ${path} is not a page of GET /v1/audit-vault/checkpoints ({ data: [...] }) or an array of them.`;
       }
       out.push(page as unknown as VaultCheckpointsPage);
+      sources.push(Array.isArray(doc) ? `--checkpoints ${path}[${k}]` : `--checkpoints ${path}`);
     }
   }
-  return out;
+  return { pages: out, sources };
 }
 
 type WalkResult = VerifyBulkExportResult | VerifySchemaChainExportResult;
 
-/** verify-core's prose for a library caller, worded for this CLI's flags. */
-function walkWording(text: string): string {
-  // The option is --as-of here; a page's own exportMetadata.exportDate keeps its name.
-  return flagWording(text).replaceAll(/\bas exportDate\b/g, 'with --as-of').replaceAll(/(?<![.\w])exportDate\b/g, '--as-of');
+/**
+ * verify-core's prose for a library caller, worded for this CLI's flags, a
+ * listed checkpoint named by the `--checkpoints` file it came from.
+ */
+function wordedForWalk(text: string, checkpointSources: readonly string[] = []): string {
+  return flagWording(text).replaceAll(/\bcheckpoints\[(\d+)\]\.data\[(\d+)\]/g, (m, i: string, j: string) => {
+    const source = checkpointSources[Number(i)];
+    return source === undefined ? m : `${source} data[${j}]`;
+  });
 }
 
 /** A walk result with every prose string in it worded for the flags. */
-function walkWithFlags<R extends WalkResult>(r: R): R {
+function walkWithFlags<R extends WalkResult>(r: R, checkpointSources: readonly string[]): R {
+  const walkWording = (text: string): string => wordedForWalk(text, checkpointSources);
   return {
     ...r,
     walk: { ...r.walk, incomplete: r.walk.incomplete.map(walkWording), notes: r.walk.notes.map(walkWording) },
@@ -252,6 +244,8 @@ function walkWithFlags<R extends WalkResult>(r: R): R {
       result: exportResultWithFlags(c.result),
     })),
     readTime: { ...r.readTime, ...(r.readTime.detail !== null ? { detail: walkWording(r.readTime.detail) } : {}) },
+    capped: r.capped.map((c) => ({ ...c, detail: walkWording(c.detail) })),
+    ...('chainSet' in r ? { chainSet: { ...r.chainSet, detail: walkWording(r.chainSet.detail) } } : {}),
     anchors: {
       ...r.anchors,
       acknowledgements: { ...r.anchors.acknowledgements, detail: walkWording(r.anchors.acknowledgements.detail) },
@@ -295,7 +289,8 @@ export function verifyWalkCli(pages: PageFile[], parsed: ParsedArgs, inputs: Wal
     distrustedKeys: inputs.distrustedKeys,
     ...(parsed.asOf !== null ? { exportDate: parsed.asOf } : {}),
     ...(inputs.anchorDocuments !== undefined ? { anchorDocuments: inputs.anchorDocuments } : {}),
-    ...(checkpoints !== undefined ? { checkpoints } : {}),
+    ...(checkpoints !== undefined ? { checkpoints: checkpoints.pages } : {}),
+    ...(inputs.acknowledgements !== undefined ? { acknowledgements: inputs.acknowledgements.documents } : {}),
   };
   const texts = pages.map((p) => p.text);
   let result: WalkResult;
@@ -309,53 +304,83 @@ export function verifyWalkCli(pages: PageFile[], parsed: ParsedArgs, inputs: Wal
       return cannotVerify(
         keysFileRefused
           ? `${err.message}\nThe --keys file must be a {keyId: SPKI-DER-base64} map or a list of {keyId, publicKey, ...} entries (the .data list from /v1/verification-keys).`
-          : walkWording(err.message),
+          : acknowledgementRefusal(err.message, inputs.acknowledgements?.files) ?? wordedForWalk(err.message).replace(/^verify(BulkExport|SchemaChainExport): /, ''),
         parsed.reportFormat,
       );
     }
     throw err;
   }
-  const files = pages.map((p) => p.path);
-  result = walkWithFlags(result);
+  // In walk order, when each file holds one page.
+  const given = pages.map((p) => p.path);
+  const files = result.walk.order.length === given.length ? result.walk.order.map((i) => given[i]) : given;
+  result = walkWithFlags(result, checkpoints?.sources ?? []);
   const { verdict, ...rest } = result;
   if (verdict === null) {
     return cannotVerify(
-      `NO VERDICT: the walk of ${what} in ${files.length === 1 ? files[0] : `${files.length} page files`} holds no entries, so nothing was verified.`,
+      `NO VERDICT [EMPTY_WALK]: the walk of ${what} in ${files.length === 1 ? files[0] : `${files.length} page files`} holds no entries, so nothing was verified.`,
       parsed.reportFormat,
+      { kind: 'input', code: 'EMPTY_WALK' },
     );
   }
   const stdout = parsed.reportFormat === 'json'
     ? JSON.stringify({ verdict, ...rest, files }, null, 2) + '\n'
-    : formatWalkReportText(result, files) + '\n';
+    : formatWalkReportText(result, files, parsed.listAnchors) + '\n';
   return { exitCode: exitCodeFor(verdict, inputs.trustAnchors.length > 0), stdout, stderr: '' };
+}
+
+/** How verify-core's note on a walk whose pages state no cursor (a Server before 4.0.0) begins. */
+const NO_CURSOR_NOTE = 'No page states the cursor it was requested with';
+
+/** Label and text as one report field, its continuation lines indented under it. */
+function field(label: string, text: string): string[] {
+  const [first = '', ...rest] = wrapped(text, '', 74);
+  return [`  ${label.padEnd(18)}: ${first}`, ...(rest.length > 0 ? wrapped(rest.join(' '), '    ') : [])];
+}
+
+/**
+ * What the walk line says. A Server 4.0.0 page states the cursor it was
+ * requested with, so the pages link one to the next; the cursors are
+ * unsigned, so what else shows a removed page is named too.
+ */
+function walkSummary(ends: boolean, byCursor: boolean, kind: WalkResult['kind']): string {
+  if (!ends) return 'does NOT end at a null nextCursor, or shows a page missing (each reason below), so it reads VERIFIED, NOT ANCHORED at best';
+  const signed = kind === 'bulk'
+    ? 'a chain that starts above position 1, a gap inside a chain, or a --checkpoints listing or --anchor-doc document of a chain the walk holds no entry of (chain set, below)'
+    : 'the chain starting above position 1, a gap inside it, or the first page\'s count and checkpoint';
+  return byCursor
+    ? `ends at a null nextCursor, and the pages link by their cursors: the first was requested with none, each later one with the nextCursor of the page before it. The cursors are unsigned; a page removed with every cursor rewritten to hide it shows where something signed names what it held: ${signed}`
+    : `ends at a null nextCursor, and nothing in the pages shows one missing. The pages state no cursor they were requested with (see the note), so a page missing before or between them shows only where something signed names what it held: ${signed}`;
 }
 
 /** At most this many chains are listed by name in the text report; JSON lists every one. */
 const LISTED = 20;
 
 /** The text report of a walk. */
-export function formatWalkReportText(result: WalkResult, files: readonly string[]): string {
+export function formatWalkReportText(result: WalkResult, files: readonly string[], listAll = false): string {
   const { verdict, keyTrust } = result;
   if (verdict === null || keyTrust === null) return `NO VERDICT: the walk holds no entries, so nothing was verified.`;
   const label = result.kind === 'bulk' ? 'bulk export walk' : 'schema-chain export walk';
   const rep = representative(result);
   const unsealed = rep?.result.historySeal.unsealedKeys.length ?? 0;
-  const lines: string[] = [...(walkHeadline(result, label) ?? headline(verdict, label, keyTrust, result.valid, result.uncomputable, unsealed))];
+  const lines: string[] = [...(walkHeadline(result, label) ?? headline(verdict, label, keyTrust, result.valid, result.uncomputable, unsealed, result.capped))];
   const mark = consequenceMark(verdict, keyTrust, result.valid, result.uncomputable);
   if (result.brokenAt !== undefined) {
     const b = result.brokenAt;
     lines.push(`  broken at: [${b.code}] ${b.chainKey === null ? 'the pages' : `${b.chainKey} pos ${b.position}`}: ${b.detail ?? ''}${mark !== null && b.code !== 'CHAIN_UNSUPPORTED_ALGORITHM' ? ` (${mark})` : ''}`);
   }
   lines.push('');
-  lines.push(`  pages             : ${result.walk.pages} in ${files.length} file${files.length === 1 ? '' : 's'}, ordered by their first entry`);
-  lines.push(`  walk              : ${result.walk.complete ? 'complete, from its first page to the one whose nextCursor is null' : 'NOT established as complete'}`);
-  for (const reason of result.walk.incomplete) lines.push(...wrapped(`- ${reason}`, '    '));
-  for (const note of result.walk.notes) lines.push(...wrapped(`note: ${note}`, '    '));
+  // verify-core notes a walk none of whose pages states its cursor; one where only some do is incomplete.
+  const byCursor = result.walk.incomplete.length === 0 && !result.walk.notes.some((n) => n.startsWith(NO_CURSOR_NOTE));
+  lines.push(`  pages             : ${result.walk.pages} in ${files.length} file${files.length === 1 ? '' : 's'}, put in walk order by ${byCursor ? 'the cursor each was requested with' : 'what they hold'}`);
+  lines.push(...field('walk', walkSummary(result.walk.endsAtNullCursor, byCursor, result.kind)));
+  for (const reason of result.walk.incomplete) lines.push(...hanging(`- ${reason}`, '    '));
+  for (const note of result.walk.notes) lines.push(...hanging(`note: ${note}`, '    '));
   lines.push(`  entries           : ${result.verifiedEntries}/${result.totalEntries} verified`);
   if (result.kind === 'schema-chain') {
     lines.push(`  schema chain      : ${result.orgId === null ? 'the Server-wide registrations' : `org ${result.orgId}`} (${result.orgIdSource === 'signed' ? 'the org id the entries sign' : 'as the pages state it; no entry signs one'}), checkpoint key ${result.checkpointKey}`);
   }
   lines.push(`  chains            : ${chainsSummary(result.chains)}`);
+  if (result.kind === 'bulk') lines.push(...field('chain set', chainSetSummary(result.chainSet)));
   lines.push(`  chain ends        : ${endsSummary(result.chains)}`);
   if (result.kind === 'bulk') {
     const [first = '', ...rest] = wrapped(`${result.query.established ? `${querySummary(result.query.filter)}, established by ${result.query.source === 'query_hash' ? 'the pages\' queryHash' : 'the walk\'s cursors'}` : `NOT established. ${result.query.detail}`}`, '', 76);
@@ -365,7 +390,8 @@ export function formatWalkReportText(result: WalkResult, files: readonly string[
   if (result.readTime.detail !== null) lines.push(...wrapped(result.readTime.detail, '    '));
   lines.push('  key anchoring');
   lines.push(...keyTrustLines(keyTrust, '    ', mark));
-  lines.push(...walkAnchorLines(result.anchors));
+  lines.push(...walkAnchorLines(result.anchors, listAll));
+  lines.push(...capLines(verdict === 'unanchored' ? result.capped : []));
   lines.push(`  page findings     : ${result.findings.length}`);
   for (const f of result.findings) lines.push(...wrapped(`[${f.code}] ${f.page === 0 ? '' : `page ${f.page}: `}${f.detail}`, '    '));
   // Every chain reads not anchored without a pin, as the headline says; the
@@ -382,9 +408,13 @@ export function formatWalkReportText(result: WalkResult, files: readonly string[
     if (listed.length > LISTED) lines.push(`    ... and ${listed.length - LISTED} more not shown (--report-format json lists every chain)`);
   }
   lines.push(`  server statement  : ${serverStatement(result)} (unsigned; read beside the verdict, not as part of it)`);
-  const projections = result.unsignedProjectionFields.filter((f) => f !== 'evidence');
+  const projections = result.unsignedProjectionFields.filter((f) => f !== 'evidence' && !f.startsWith('payload.'));
   if (projections.length > 0) {
     lines.push(`  note              : ${projections.length} unsigned display projection field(s) (${projections.join(', ')}) are NOT signature-covered; attribution is the signed actorId/actorOwnerId of each entry.`);
+  }
+  const payload = result.unsignedProjectionFields.filter((f) => f.startsWith('payload.'));
+  if (payload.length > 0) {
+    lines.push(...field('note', `${payload.length} payload field(s) (${payload.join(', ')}) are written by the Server beside the signed statement and NOT signature-covered: a change to one is not detected. Every other payload field is held to the signed statement.`));
   }
   return lines.join('\n');
 }
@@ -398,6 +428,8 @@ export function formatWalkReportText(result: WalkResult, files: readonly string[
  */
 function walkHeadline(result: WalkResult, label: string): string[] | null {
   if (result.verdict !== 'unanchored' || !result.valid || result.keyTrust?.status !== 'walked') return null;
+  // What holds the whole walk is said first, by the shared headline.
+  if (result.capped.length > 0) return null;
   const below = result.chains.filter((c) => c.result.verdict !== 'trusted');
   const part = below.filter((c) => c.extent === 'slice').length;
   const unsigned = below.filter((c) => c.extent === 'whole' && c.result.keyTrust.status === 'no_anchored_signature').length;
@@ -446,24 +478,32 @@ function querySummary(filter: VerifyBulkExportResult['query']['filter']): string
   return parts.join(', ');
 }
 
+/** Whether the walk's set of chains was held to anything signed. */
+function chainSetSummary(set: VerifyBulkExportResult['chainSet']): string {
+  if (set.state === 'pages_only') return 'the chains these pages hold; no --checkpoints listing or --anchor-doc document was given to hold the set to';
+  const head = set.state === 'held_to_listing' ? (set.missing.length > 0 ? 'FAILED' : 'held to the listing and anchor documents given') : 'NOT established';
+  const outside = set.outside.length > 0 ? ` ${set.outside.length} chain(s) named are outside the walk's query and were not compared.` : '';
+  return `${head}. ${set.detail}${outside}`;
+}
+
 /** The anchor lines of a walk's text report. */
-function walkAnchorLines(anchors: WalkAnchorsReport): string[] {
+function walkAnchorLines(anchors: WalkAnchorsReport, listAll: boolean): string[] {
   if (anchors.applicability === 'skipped_no_input') return ['  anchors           : none given (--anchor-doc reads documents from the anchor bucket)'];
   const c = anchors.counts;
   const compared = c.agree + c.disagree + c.accounted;
   const lines = [
     ...wrapped(`anchors           : ${anchors.verdicts.length} document(s): agree ${c.agree}, disagree ${c.disagree}, accounted ${c.accounted}, not comparable ${c.notComparable}${compared === 0 ? '; none was compared with a chain, so this run holds nothing to the bucket' : ''}`, '  '),
     ...wrapped(anchors.judgedThroughIat === null
-      ? 'judged through: no page states its read time and none was given; an anchor at or below a chain\'s last entry held is judged, one above it is listed (give --as-of, the time the last page was read, to judge it)'
+      ? 'judged through: no page states its read time and none was given; an anchor at or below a chain\'s last entry held is judged, and one above it holds the walk at not anchored (give --as-of, the time the last page was read, to judge it)'
       : `judged through: iat ${anchors.judgedThroughIat} (${new Date(anchors.judgedThroughIat * 1000).toISOString()}), from ${judgedThroughFrom(anchors.judgedThroughSource)}`, '    '),
     ...wrapped(`lost history: ${anchors.acknowledgements.detail}`, '    '),
   ];
-  for (const v of anchors.verdicts) lines.push(...wrapped(verdictLine(v, '', v.chainKey), '    '));
+  for (const line of anchorVerdictLines(anchors.verdicts, '', listAll)) lines.push(...wrapped(line, '    '));
   return lines;
 }
 
 function judgedThroughFrom(source: WalkAnchorsReport['judgedThroughSource']): string {
-  return source === 'pages' ? 'the latest page\'s own read time (exportMetadata.exportDate), less one second'
+  return source === 'pages' ? 'the latest page\'s own read time (exportMetadata.exportDate), less one second; it is unsigned, so an anchor above a chain\'s last entry set aside on it holds the walk at not anchored until --as-of is given'
     : source === 'exportDate' ? '--as-of, less one second'
       : 'the checkpoint block';
 }

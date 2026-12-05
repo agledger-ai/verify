@@ -5,9 +5,9 @@
  * the walk verified) accounting for what they cover.
  *
  * A dump carries no read time. With `asOf`, anchors signed after it are
- * listed and not judged, as an export's `anchorsJudgedThroughIat` does; with
- * none, an anchor at or below a chain's last entry is judged (that entry was
- * in the dump) and one above it is listed as `no_read_time`.
+ * listed and not judged; with none, an anchor at or below a chain's last
+ * entry is judged (that entry was in the dump) and one above it is listed as
+ * `no_read_time` and holds the verdict at best `unanchored` (`capped`).
  */
 import {
   anchorDocumentChainKey,
@@ -46,6 +46,13 @@ export interface DumpAnchorsReport {
   acknowledgements: Array<{ entryId: string | null; chainPosition: number; state: RewindAcknowledgement['state']; iat: number }>;
   verdicts: Array<AnchorVerdict & { chainKey: string | null }>;
   counts: { agree: number; disagree: number; accounted: number; notComparable: number };
+  /**
+   * One sentence for each anchor that verifies and signs a position above
+   * the last entry the dump holds of its chain while no read time was given
+   * (`asOf`): entries written after the dump cannot be told from a cut, so
+   * the dump's verdict reads at best `unanchored` (`VerifyReport.capped`).
+   */
+  capped: string[];
 }
 
 interface HeldChain {
@@ -94,6 +101,7 @@ export class DumpAnchors {
       acknowledgements: [],
       verdicts: [],
       counts: { agree: 0, disagree: 0, accounted: 0, notComparable: 0 },
+      capped: [],
     };
     for (const d of documents) {
       const chainKey = anchorDocumentChainKey(d);
@@ -180,8 +188,10 @@ export class DumpAnchors {
         entries: chain?.entries ?? [],
         lastEntryPosition: chain?.lastEntryPosition ?? null,
         judgedThroughIat: r.judgedThroughIat,
+        readTimeGiven: r.asOf !== null,
         checkpoints: chain?.checkpoints ?? [],
       }, keys, this.acks);
+      r.capped.push(...comparison.capped);
       const label = chain === undefined ? uuid : chain.dumpChainKey;
       for (const v of comparison.verdicts) r.verdicts.push({ ...v, chainKey: label });
       for (const f of comparison.findings) {

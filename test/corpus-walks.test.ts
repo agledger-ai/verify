@@ -109,7 +109,7 @@ interface Report {
   verdict: string;
   valid: boolean;
   brokenAt?: { code: string; position: number; chainKey?: string | null };
-  walk?: { complete: boolean };
+  walk?: { endsAtNullCursor: boolean };
   chains?: Array<{ chainKey: string; firstPosition: number; lastPosition: number; result: { totalEntries: number } }>;
   query?: { filter: { from: string | null; to: string | null } | null };
   signatureCoverage?: { signed: number; unsigned: number; skipped: number };
@@ -139,7 +139,7 @@ function run(v: Vector): void {
     if (v.brokenAt !== undefined) expect(r.brokenAt?.position).toBe(v.brokenAt);
     if (v.brokenChain !== undefined) expect(r.brokenAt?.chainKey).toBe(v.brokenChain);
   }
-  if (v.expectWalkComplete !== undefined) expect(r.walk?.complete).toBe(v.expectWalkComplete);
+  if (v.expectWalkComplete !== undefined) expect(r.walk?.endsAtNullCursor).toBe(v.expectWalkComplete);
   if (v.expectChains !== undefined) {
     const order = (a: { chainKey: string }, b: { chainKey: string }): number => a.chainKey.localeCompare(b.chainKey);
     const held = (r.chains ?? []).map((c) => ({ chainKey: c.chainKey, firstPosition: c.firstPosition, lastPosition: c.lastPosition, entries: c.result.totalEntries }));
@@ -211,9 +211,27 @@ describe('conformance corpus: what the CLI reads from the walk and bucket vector
     const pages = [...(v.pages ?? [])].reverse().map(at);
     const r = runCli([...pages, ...flagsOf(v.options), '--report-format', 'json']);
     expect(r.exitCode).toBe(EXIT_OK);
-    expect(JSON.parse(r.stdout)).toMatchObject({ verdict: 'trusted', walk: { complete: true, incomplete: [] }, files: v.pages?.map(at) });
+    expect(JSON.parse(r.stdout)).toMatchObject({ verdict: 'trusted', walk: { endsAtNullCursor: true, incomplete: [] }, files: v.pages?.map(at) });
     const dir = runCli([at(v.file), ...flagsOf(v.options), '--report-format', 'json']);
-    expect(JSON.parse(dir.stdout)).toMatchObject({ verdict: 'trusted', walk: { complete: true } });
+    expect(JSON.parse(dir.stdout)).toMatchObject({ verdict: 'trusted', walk: { endsAtNullCursor: true } });
+  });
+
+  it('puts pages that state their cursor in walk order by it, and names a page missing between two', () => {
+    const v = vector('bulk', 'bulk/valid');
+    const pages = (v.pages ?? []).map(at);
+    const r = runCli([...[...pages].reverse(), ...flagsOf(v.options)]);
+    expect(r.exitCode).toBe(EXIT_OK);
+    expect(r.stdout).toContain(`  pages             : ${pages.length} in ${pages.length} files, put in walk order by the cursor each was requested with`);
+    expect(r.stdout).toContain('  walk              : ends at a null nextCursor, and the pages link by their cursors: the first');
+    const json = JSON.parse(runCli([...[...pages].reverse(), ...flagsOf(v.options), '-f', 'json']).stdout) as { files: string[] };
+    expect(json.files).toEqual(pages);
+    // One page left out: the next page's cursor is not the nextCursor before it.
+    const gap = [...pages.slice(0, 2), ...pages.slice(3)];
+    const g = JSON.parse(runCli([...gap, ...flagsOf(v.options), '-f', 'json']).stdout) as { verdict: string; walk: { endsAtNullCursor: boolean; incomplete: string[] }; capped: Array<{ reason: string }> };
+    expect(g.verdict).not.toBe('trusted');
+    expect(g.walk.endsAtNullCursor).toBe(false);
+    expect(g.walk.incomplete).toContain('Page 3 was requested with a cursor other than page 2\'s nextCursor: a page between them is missing, or the pages are not one walk.');
+    expect(g.capped.map((c) => c.reason)).toContain('walk_not_read_to_end');
   });
 
   it('dates batched rows by their own page with no --as-of, and says so in the text report', () => {
@@ -228,11 +246,13 @@ describe('conformance corpus: what the CLI reads from the walk and bucket vector
     const r = runCli(argvOf(v));
     expect(r.exitCode).toBe(EXIT_VERIFICATION_FAILED);
     const report = JSON.parse(r.stdout) as { brokenAt: { code: string; position: number }; anchors: { verdicts: Array<{ source: string; objectKey?: string; code?: string }> } };
-    expect(report.brokenAt).toMatchObject({ code: 'ANCHOR_FORK', position: 4 });
-    expect(report.anchors.verdicts.map((x) => [x.source.endsWith('bucket-a/vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json') ? 'a' : 'b', x.objectKey, x.code]).sort()).toEqual([
-      ['a', 'vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json', 'ANCHOR_FORK'],
-      ['b', 'vault-anchors/default/01a24280-104a-7a63-b42d-942a2ef95362/4.json', 'ANCHOR_FORK'],
-    ]);
+    expect(report.brokenAt).toMatchObject({ code: 'ANCHOR_FORK', position: v.brokenAt });
+    // Both documents of the one object key, one from each bucket copy, fail as the fork.
+    const docs = v.anchorDocuments ?? [];
+    expect(docs).toHaveLength(2);
+    expect(report.anchors.verdicts.map((x) => [x.source, x.objectKey, x.code]).sort()).toEqual(
+      docs.map((d) => [at(d.file), d.objectKey, 'ANCHOR_FORK']).sort(),
+    );
     // One bucket alone reads as the rewrite the fork's first document shows.
     const one = runCli([at(v.export as string), '--anchor-doc', at('anchor/fork/bucket-a'), ...flagsOf(v.options), '--report-format', 'json']);
     expect((JSON.parse(one.stdout) as { brokenAt: { code: string } }).brokenAt.code).toBe('ANCHOR_CHAIN_REWRITTEN');

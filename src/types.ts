@@ -28,6 +28,7 @@ import type {
   OptionalCheck,
   Uncomputable,
   UncomputableAlgorithm,
+  VerdictCap,
 } from '@agledger/verify-core';
 import type { BatchHeadDump, BatchLeafDump } from './batches.js';
 import type { DumpAnchorsReport } from './dump-anchors.js';
@@ -432,6 +433,12 @@ export interface VerifyReport {
    * Otherwise the first failure found.
    */
   brokenAt: Failure | null;
+  /**
+   * Each reason a dump that would read `trusted` reads `unanchored` with
+   * nothing failed: an anchor above the last entry held of its chain with no
+   * `asOf` given (reason `read_time_not_given`). Empty when none applies.
+   */
+  capped: VerdictCap[];
   /**
    * The signature checks that could not be computed on this host or by this
    * build, counted over both sections, and the algorithms of the keys behind
