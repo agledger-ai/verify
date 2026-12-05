@@ -328,9 +328,6 @@ export function verifyWalkCli(pages: PageFile[], parsed: ParsedArgs, inputs: Wal
   return { exitCode: exitCodeFor(verdict, inputs.trustAnchors.length > 0), stdout, stderr: '' };
 }
 
-/** How verify-core's note on a walk whose pages state no cursor (a Server before 4.0.0) begins. */
-const NO_CURSOR_NOTE = 'No page states the cursor it was requested with';
-
 /** Label and text as one report field, its continuation lines indented under it. */
 function field(label: string, text: string): string[] {
   const [first = '', ...rest] = wrapped(text, '', 74);
@@ -369,8 +366,8 @@ export function formatWalkReportText(result: WalkResult, files: readonly string[
     lines.push(`  broken at: [${b.code}] ${b.chainKey === null ? 'the pages' : `${b.chainKey} pos ${b.position}`}: ${b.detail ?? ''}${mark !== null && b.code !== 'CHAIN_UNSUPPORTED_ALGORITHM' ? ` (${mark})` : ''}`);
   }
   lines.push('');
-  // verify-core notes a walk none of whose pages states its cursor; one where only some do is incomplete.
-  const byCursor = result.walk.incomplete.length === 0 && !result.walk.notes.some((n) => n.startsWith(NO_CURSOR_NOTE));
+  // verify-core orders by cursor only when every page states one and they link.
+  const byCursor = result.walk.cursors === 'all' && result.walk.incomplete.length === 0;
   lines.push(`  pages             : ${result.walk.pages} in ${files.length} file${files.length === 1 ? '' : 's'}, put in walk order by ${byCursor ? 'the cursor each was requested with' : 'what they hold'}`);
   lines.push(...field('walk', walkSummary(result.walk.endsAtNullCursor, byCursor, result.kind)));
   for (const reason of result.walk.incomplete) lines.push(...hanging(`- ${reason}`, '    '));
@@ -480,7 +477,7 @@ function querySummary(filter: VerifyBulkExportResult['query']['filter']): string
 
 /** Whether the walk's set of chains was held to anything signed. */
 function chainSetSummary(set: VerifyBulkExportResult['chainSet']): string {
-  if (set.state === 'pages_only') return 'the chains these pages hold; no --checkpoints listing or --anchor-doc document was given to hold the set to';
+  if (set.state === 'pages_only') return set.detail;
   const head = set.state === 'held_to_listing' ? (set.missing.length > 0 ? 'FAILED' : 'held to the listing and anchor documents given') : 'NOT established';
   const outside = set.outside.length > 0 ? ` ${set.outside.length} chain(s) named are outside the walk's query and were not compared.` : '';
   return `${head}. ${set.detail}${outside}`;

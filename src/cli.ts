@@ -585,8 +585,11 @@ Options:
                               acknowledgements from the platform-ops chain
                               when it holds that chain whole, and holds a
                               document of a chain it holds no entry of to its
-                              query. A directory that holds no .json file is
-                              exit 2. The
+                              query: a bucket copy holds every org's chains,
+                              so on an org admin's walk give that org's
+                              --checkpoints listing, which names its chains.
+                              A directory that holds no .json file is exit 2.
+                              The
                               bucket key a document was stored under is read
                               from its path, and the document must name it. A
                               plain sync copies the current version of each

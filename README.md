@@ -652,10 +652,16 @@ agledger-verify ./vault-dump-2026-12-04-093000 --anchor-doc ./anchors \
 agledger-verify export.json --anchor-doc ./anchors \
   --as-of 2026-12-04T09:31:00Z --trust-anchor sha256:<hex>
 
-# An export walk: give the time the last page was read.
-agledger-verify bulk-walk/ --anchor-doc ./anchors \
+# An org admin's export walk: give the time the last page was read,
+# and the org's listing of GET /v1/audit-vault/checkpoints.
+agledger-verify bulk-walk/ --anchor-doc ./anchors --checkpoints checkpoints.json \
   --as-of 2026-12-04T09:32:00Z --trust-anchor sha256:<hex>
 ```
+
+A copy of the bucket holds every org's chains and an anchor document names
+no org, so the org's checkpoint listing is what tells the verifier which of
+those chains are this org's; without it, a walk not shown to be under a
+platform key reads VERIFIED, NOT ANCHORED (`chain_set_undecided`).
 
 A directory given to `--anchor-doc` that holds no `.json` file is exit `2`:
 it was given, and no anchor document was read. A copy of the bucket holds a
@@ -744,8 +750,9 @@ is exit `2`. A dump holds the platform-ops chain itself, so the flag does not
 apply to one.
 
 ```bash
-agledger-verify bulk-walk-org-admin/ --anchor-doc ./anchors \
-  --acknowledgements record-export.json --trust-anchor sha256:<hex>
+agledger-verify bulk-walk-org-admin/ --anchor-doc ./anchors --checkpoints checkpoints.json \
+  --acknowledgements record-export.json --as-of 2026-12-04T09:32:00Z \
+  --trust-anchor sha256:<hex>
 ```
 
 `--compliance-record <file>` takes the response of
