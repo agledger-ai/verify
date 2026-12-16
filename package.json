@@ -1,6 +1,6 @@
 {
   "name": "@agledger/verify",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Standalone offline verifier for AGLedger audit dumps, record exports, export walks and the org-read log. No network. Patent pending.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
