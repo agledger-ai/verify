@@ -2,6 +2,17 @@
   "name": "@agledger/verify",
   "version": "3.0.1",
   "description": "Standalone offline verifier for AGLedger audit dumps, record exports, export walks and the org-read log. No network. Patent pending.",
+  "keywords": [
+    "agledger",
+    "audit",
+    "audit-trail",
+    "verification",
+    "offline",
+    "cose",
+    "scitt",
+    "ml-dsa",
+    "cli"
+  ],
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {

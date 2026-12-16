@@ -758,7 +758,8 @@ Exit codes:
      and none is evidence of tampering: confirm the current pin with the
      operator and run again with it), or entries rest on an Ed25519, ES256 or
      ES384 key no history seal covers, or an export walk holds a chain only
-     in part (the report lists each such chain and why), or a result is held
+     in part or a chain whose entries all still wait for their batch head
+     (the report lists each such chain and why), or a result is held
      at not anchored for a reason it lists under "not anchored because" (a
      walk not read to its end, a chain set it cannot place, an anchor above
      the last entry held with no --as-of)

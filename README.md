@@ -613,8 +613,8 @@ to none.
 bounded by disk rather than by memory. Peak memory is the largest single chain,
 not the vault; disk must hold the dump itself.
 
-Failure lists are capped at `MAX_REPORTED_FAILURES` entries per section, with
-the true total in `failureCount` and a `... and N more not shown` line in the
+Failure lists are capped at 1000 entries per section, with the true
+total in `failureCount` and a `... and N more not shown` line in the
 text report. A systemic problem on a large vault produces one failure per
 entry, so the text report shows the first of them and the count.
 
@@ -947,8 +947,9 @@ caller need not add a second dependency.
   cross-check (`CHAIN_OIDC_ACTOR_MISMATCH`), actor attribution
   (`CHAIN_ACTOR_ATTRIBUTION_MISMATCH`: the `actor_key_id`, `actor_role` and
   `actor_owner_id` a report displays against the actor claim the entry signed),
-  temporal key-validity (`CHAIN_KEY_EXPIRED`, against the signed window once
-  anchored), key anchoring (`CHAIN_SIGNING_KEY_UNANCHORED`), the history seal
+  temporal key-validity (`CHAIN_KEY_NOT_YET_ACTIVE` before the key's
+  activation, `CHAIN_KEY_EXPIRED` after its retirement, against the signed
+  window once anchored), key anchoring (`CHAIN_SIGNING_KEY_UNANCHORED`), the history seal
   over what Ed25519, ES256 and ES384 keys signed (`HISTORY_SEAL_*`, see
   "History seal"), and the agent signatures
   (`CHAIN_AGENT_SIGNATURE_INVALID`) under the cert keys the dump signs or

@@ -4,6 +4,12 @@ All notable changes to `@agledger/verify` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- npm keywords. `--help` lists every cause of exit 3, with a chain whose entries all still wait for their batch head among them, and the README names `CHAIN_KEY_NOT_YET_ACTIVE` and the 1000-entry cap on failure lists.
+
 ## [3.0.1] - 2026-12-16
 
 ### Changed
