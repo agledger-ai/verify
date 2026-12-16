@@ -522,8 +522,7 @@ function setAsideDetail(what: string, writtenAt: unknown, key: VerificationKey):
 
 /**
  * Hold a row whose signature verified to its key's signed window, by the time
- * the row was written (Server mirror of `checkpoint_key_not_yet_active`,
- * `checkpoint_key_expired`, `leaf_key_not_yet_active` and `leaf_key_expired`).
+ * the row was written.
  * Runs after the signature check, as the Server orders it. A row whose time
  * cannot be read where its key has a window fails closed.
  */
@@ -732,7 +731,7 @@ function verifyChainCheckpoints(
       continue;
     }
 
-    // Server mirror of `checkpoint_claim_mismatch`, after the row and hash
+    // The claim signed in the checkpoint, held to the row: after the row and hash
     // cross-checks and before anything about the key, as the Server orders it.
     const vaultClaim = claimDisagreement(cp.cose_sign1, (c) => [
       ['position', c.position, cp.chain_position],
@@ -753,7 +752,7 @@ function verifyChainCheckpoints(
     // Only null/undefined means unsigned; "" must resolve in the registry and
     // fail as a missing key rather than silently skip the signature check.
     if (cp.signing_key_id == null) {
-      // Server mirror of `checkpoint_unsigned`. Checked after the row and hash
+      // An unsigned checkpoint. Checked after the row and hash
       // cross-checks, as the Server orders it, so a truncated or diverged
       // chain is still reported under its own code.
       if (writtenWhileSigning(cp.created_at, signingSince)) {
@@ -812,7 +811,7 @@ function verifyChainCheckpoints(
   const first = checkpoints[0];
   const chainKey = first ? checkpointChainKeyOf(first) : '';
   const label = chainLabel(chainKey);
-  // Server mirror of `checkpoint_accounted_run_exceeded`: the chain is judged
+  // The chain is judged
   // against the newest checkpoint not set aside, and a longer run above it
   // than a rotation leaves is rows planted under the leaked key.
   const newestFirst = [...checkpoints];
@@ -830,7 +829,7 @@ function verifyChainCheckpoints(
     });
     return judged;
   }
-  // Server mirror of `accounted_checkpoint_only`, which the Server reports
+  // Nothing but set-aside checkpoints is left. The Server reports the same
   // for a record chain and the platform-ops chain.
   if (chain.length === 0 && setAside.size === checkpoints.length && !chainKey.startsWith('schema:')) {
     failures.push({
@@ -1173,7 +1172,7 @@ function checkLeafSignature(
     };
   }
   if (kid === UNSIGNED_KID) {
-    // Server mirror of `leaf_signature_missing`: unsigned is reduced coverage
+    // Unsigned is reduced coverage
     // only before the install began signing and before any signed leaf in
     // this org's log.
     let why: string | null = null;
@@ -1269,7 +1268,7 @@ function verifyOneOrgAdminReadsLog(
       });
       return;
     }
-    // Server mirror of `leaf_claim_mismatch`: the claim is what links each
+    // The claim is what links each
     // leaf to the one before it and to the record it says was read.
     const leafClaim = claimDisagreement(leaf.cose_sign1, (c) => [
       ['position', c.position, i + 1],
@@ -1350,7 +1349,7 @@ function verifyOneOrgAdminReadsLog(
       continue;
     }
 
-    // Server mirror of the read log's `checkpoint_claim_mismatch`, after the
+    // The claim signed in the tree head, held to the row: after the
     // leaf-count and root cross-checks and before anything about the key.
     const headClaim = claimDisagreement(cp.cose_sign1, (c) => [
       ['position', c.position, cp.tree_size],
@@ -1372,7 +1371,7 @@ function verifyOneOrgAdminReadsLog(
     // Only null/undefined means unsigned; "" must resolve in the registry and
     // fail as a missing key rather than silently skip the signature check.
     if (cp.signing_key_id == null) {
-      // Server mirror of the read log's `checkpoint_unsigned`, checked after
+      // An unsigned tree head, checked after
       // the leaf-count and root cross-checks as the Server orders it.
       if (writtenWhileSigning(cp.checkpoint_at, signingSince)) {
         failures.push({
