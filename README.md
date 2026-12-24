@@ -85,7 +85,15 @@ agledger-verify <org-reads.json>... <checkpoints.json>... --keys <file>
   a single `/audit-export` document and verified with the per-record export
   verifier (`verifyAuditExport` from `@agledger/verify-core`). The HTML export
   (`?format=html`) is read from the JSON export it embeds, so the saved page
-  verifies as it is.
+  verifies as it is. For a permit (a Record of a Type whose lifecycle is
+  `permit`) the report goes on to the permit's evidence, read off the same
+  verified entries: the action digest, who asked, who decided and when, each
+  use of the approval, and named checks under the names
+  `GET /v1/records/{id}/permit-evidence` uses (`chain_intact`,
+  `decider_is_separate`, `action_digest_consistent`,
+  `redemptions_within_approval`, `redemption_numbers_complete`,
+  `no_redemption_after_end`). It is the `permit` object under
+  `--report-format json`, and a failed check exits `1`.
 - the **pages of a walk** of `GET /v1/audit-vault/export` (the bulk export) or
   `GET /v1/audit-vault/schema-chain/export`: one or more page files, JSON or
   NDJSON (`?format=ndjson`), or a directory holding them and no
@@ -291,7 +299,7 @@ with a `kind` of `org-read-checkpoint`, `org-read-proof` or `org-read-log`.
 | Code | Meaning |
 | --- | --- |
 | `0` | Verified. No failures. The verdict says whether the keys were anchored: `trusted` with a `--trust-anchor`, `unanchored` without one. |
-| `1` | Verification FAILED. The chain, log, or key statements do not hold up. |
+| `1` | Verification FAILED. The chain, log, or key statements do not hold up, or a permit's entries say something its approval does not cover. |
 | `2` | No verdict. The input was missing, unreadable, or malformed (a mistyped pin included), an export walk held no entries, or the command ran on a Node.js older than 24.6.0, where it checks nothing and says so first (JSON `error.kind` is `runtime`). |
 | `3` | Not anchored. A `--trust-anchor` was given and the run did not anchor to it: nothing failed, but the pin was not met, as with an export from another Server than the one pinned, or one that carries its own keys and nothing signed by the pinned one. A pinned run whose entries rest on an Ed25519, ES256 or ES384 key no history seal covers ends here too (see "History seal"), and so does a pin held since before the Server moved to ML-DSA, when everything verifies with the key it handed over to pinned as well (see "A pin held since before the upgrade"). The JSON `verdict` is `unanchored`. An export walk that holds a chain only in part, or a chain whose entries all still wait for their batch head, ends here too; the report lists each such chain. So does a result held at not anchored for a reason the report lists under `not anchored because` (JSON `capped`): a walk that does not end at a null `nextCursor` or shows a page missing (`walk_not_read_to_end`), a chain set the walk cannot place (`chain_set_undecided`), or an anchor above the last entry held with no `--as-of` (`read_time_not_given`). |
 | `4` | Could NOT verify. The input was read, this host refused to compute some of its signatures under algorithms this verifier supports, and it would be valid if the checks this host refused had verified; no entry was refuted. Under a pin this host computes, a key is trusted only through signatures this host computed (see "Verifying on a FIPS-locked host"). The JSON `verdict` is `unverifiable`. |

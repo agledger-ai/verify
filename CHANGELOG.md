@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- A permit's audit export is reported with the permit's evidence after the chain result: the action digest, who asked, who decided and when, each use of the approval, and the named checks `GET /v1/records/{id}/permit-evidence` runs, computed offline from the signed entries. `--report-format json` carries it as `permit`; a failed check exits `1`.
+
 ### Fixed
 
 - A dump's read-log rows are held to everything their envelopes sign. A leaf row whose `caller_key_id`, `filter_applied`, `read_context`, `export_batch_id` or `org_id` was edited after the leaf was signed verified as genuine, because only the position, the previous hash and the record id were compared; so did a tree head row whose `org_id` or `log_id` named another log. Each now fails `TENANT_READ_CLAIM_MISMATCH` or `TENANT_CHECKPOINT_CLAIM_MISMATCH`, naming the signed value and the row's. A leaf an agent wrote signs the agent as its owner, and is held to its key, filter and context.
