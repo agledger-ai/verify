@@ -309,7 +309,15 @@ interface BuildLeafArgs {
   recordId?: string;
   /** The previous leaf's leaf_hash in this org's log; null for leaf 0. */
   previousHash?: string | null;
+  /** The reader the leaf signs. Default: the org's admin key, whose owner is the org. An agent's owner is the agent. */
+  actor?: { role: string; ownerId: string };
+  filterApplied?: string;
+  readContext?: string;
+  exportBatchId?: string | null;
 }
+
+/** The API key a fixture leaf is read with, unless a test names another. */
+export const READER_KEY_ID = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
 
 /** `count` leaves of one org's log, each linked to the one before by its signed previous_hash. */
 export function buildOrgAdminReadLog(
@@ -329,7 +337,12 @@ export function buildOrgAdminRead(args: BuildLeafArgs): Dump['orgAdminReads'][nu
   const id = `oar-${args.orgId}-${args.leafIndex}`;
   const recordId = args.recordId ?? `record-${args.leafIndex}`;
   const recordUuid = stableUuidFromString(recordId);
-  const callerKeyIdHex = args.callerKeyId ?? '0a'.repeat(8);
+  // What a Server signs into a leaf: the reader's key as the actor and as a
+  // digest in the predicate, and the filter and context of the read as traces.
+  const callerKeyId = args.callerKeyId ?? READER_KEY_ID;
+  const filterApplied = args.filterApplied ?? 'org-admin';
+  const readContext = args.readContext ?? 'interactive:audit-export';
+  const exportBatchId = args.exportBatchId ?? null;
   const envelope = buildCoseSign1(
     {
       kind: 'org-read',
@@ -337,13 +350,14 @@ export function buildOrgAdminRead(args: BuildLeafArgs): Dump['orgAdminReads'][nu
       iss: ISS,
       sub: recordUuid,
       iat: 1747574000 + args.leafIndex,
-      actor: SHARED_ACTOR,
+      actor: { key_id: callerKeyId, role: args.actor?.role ?? 'admin', owner_id: args.actor?.ownerId ?? args.orgId },
       chainPosition: args.leafIndex + 1,
       previousHashHex: args.previousHash ?? null,
       subject: uuidSubject(recordUuid),
       predicate: {
+        traces: { read_context: readContext, filter_applied: filterApplied, ...(exportBatchId !== null ? { export_batch_id: exportBatchId } : {}) },
         record_id: recordUuid,
-        reader_key_id: callerKeyIdHex,
+        reader_key_id: hash('sha256', uuidToBytes(callerKeyId), 'hex').slice(0, 32),
         signed_checkpoint_ref: null,
       },
     },
@@ -352,11 +366,11 @@ export function buildOrgAdminRead(args: BuildLeafArgs): Dump['orgAdminReads'][nu
   return {
     id,
     org_id: args.orgId,
-    caller_key_id: callerKeyIdHex,
+    caller_key_id: callerKeyId,
     record_id: recordUuid,
-    filter_applied: 'org-admin',
-    read_context: 'interactive',
-    export_batch_id: null,
+    filter_applied: filterApplied,
+    read_context: readContext,
+    export_batch_id: exportBatchId,
     read_at: new Date(2026, 3, 25, 12, 0, args.leafIndex).toISOString(),
     leaf_index: args.leafIndex,
     leaf_hash: rfc9162LeafHash(envelope.bytes),
@@ -457,8 +471,8 @@ export function buildHappyDump(key: KeyMaterial = generateKey()): HappyDumpResul
 
   const cp = buildVaultCheckpoint(m2, 3, m2e3.payload_hash, key);
 
-  const ent1 = 'enterprise-1';
-  const ent2 = 'enterprise-2';
+  const ent1 = '0e000000-0000-4000-8000-000000000001';
+  const ent2 = '0e000000-0000-4000-8000-000000000002';
   const leaves1 = buildOrgAdminReadLog(ent1, 3, key);
   const tarCp1 = buildOrgAdminReadsCheckpoint(ent1, leaves1, key, 3);
   const leaves2 = [buildOrgAdminRead({ orgId: ent2, leafIndex: 0, key })];

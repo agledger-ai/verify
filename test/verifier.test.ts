@@ -346,7 +346,7 @@ describe('verifyOrgAdminReadsChains: adversarial cases', () => {
     const { dump } = buildHappyDump();
     const tampered = cloneDump(dump);
     tampered.orgAdminReads = tampered.orgAdminReads.filter(
-      (l) => !(l.org_id === 'enterprise-1' && l.leaf_index === 1),
+      (l) => !(l.org_id === '0e000000-0000-4000-8000-000000000001' && l.leaf_index === 1),
     );
     const report = verifyOrgAdminReadsChains(
       tampered.orgAdminReads,
@@ -354,6 +354,61 @@ describe('verifyOrgAdminReadsChains: adversarial cases', () => {
       walkDumpKeys(tampered.signingKeys),
     );
     expect(report.failures.some((f) => f.code === 'TENANT_READ_LEAF_INDEX_GAP')).toBe(true);
+  });
+
+  // Each column of a leaf row is signed in the leaf: who read, under which
+  // filter, in which context and export batch.
+  it.each([
+    ['caller_key_id', '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b', 'reader_key_id'],
+    ['filter_applied', 'party-full', 'filter_applied'],
+    ['read_context', 'export', 'read_context'],
+    ['export_batch_id', '0c0c0c0c-0c0c-4c0c-8c0c-0c0c0c0c0c0c', 'export_batch_id'],
+    ['org_id', '0e000000-0000-4000-8000-000000000009', 'actor owner_id (the org)'],
+  ] as const)('TENANT_READ_CLAIM_MISMATCH when a leaf row\'s %s is edited', (column, value, signedField) => {
+    const { dump } = buildHappyDump();
+    // The second org's log is one leaf, so an edited org_id leaves no gap behind.
+    const leaves = cloneDump(dump).orgAdminReads.filter((l) => l.org_id === '0e000000-0000-4000-8000-000000000002');
+    (leaves[0] as unknown as Record<string, unknown>)[column] = value;
+    const report = verifyOrgAdminReadsChains(leaves, [], walkDumpKeys(dump.signingKeys));
+    expect(report.failures.map((f) => f.code)).toEqual(['TENANT_READ_CLAIM_MISMATCH']);
+    expect(report.failures[0]?.message).toContain(`the signed ${signedField} `);
+  });
+
+  it('passes a leaf an agent wrote, whose signed owner is the agent and not the org', () => {
+    const { key, dump } = buildHappyDump();
+    const org = '0e000000-0000-4000-8000-000000000003';
+    const agentLeaf = buildOrgAdminRead({
+      orgId: org,
+      leafIndex: 0,
+      key,
+      actor: { role: 'agent', ownerId: '0a000000-0000-4000-8000-00000000000a' },
+      filterApplied: 'party-full',
+      readContext: 'interactive:record',
+    });
+    const report = verifyOrgAdminReadsChains([agentLeaf], [], walkDumpKeys(dump.signingKeys));
+    expect(report.failures).toEqual([]);
+    expect(report.leafCount).toBe(1);
+  });
+
+  it('TENANT_CHECKPOINT_CLAIM_MISMATCH when a tree head row\'s log_id is not the log it signs', () => {
+    const { dump } = buildHappyDump();
+    const tampered = cloneDump(dump);
+    tampered.orgAdminReadsCheckpoints[0]!.log_id = '0e000000-0000-4000-8000-000000000009';
+    const report = verifyOrgAdminReadsChains(tampered.orgAdminReads, tampered.orgAdminReadsCheckpoints, walkDumpKeys(tampered.signingKeys));
+    expect(report.failures.map((f) => f.code)).toEqual(['TENANT_CHECKPOINT_CLAIM_MISMATCH']);
+    expect(report.failures[0]?.message).toContain('the signed sub (the log) ');
+  });
+
+  it('TENANT_CHECKPOINT_CLAIM_MISMATCH when a tree head signed for one org sits on another org\'s leaves', () => {
+    const { key, dump } = buildHappyDump();
+    const signedFor = '0e000000-0000-4000-8000-000000000001';
+    const rowOrg = '0e000000-0000-4000-8000-000000000009';
+    const leaves = buildOrgAdminReadLog(rowOrg, 3, key);
+    // The root is of these leaves, and the head signs the first org as its log.
+    const head = { ...buildOrgAdminReadsCheckpoint(signedFor, leaves, key, 3), org_id: rowOrg };
+    const report = verifyOrgAdminReadsChains(leaves, [head], walkDumpKeys(dump.signingKeys));
+    expect(report.failures.map((f) => f.code)).toEqual(['TENANT_CHECKPOINT_CLAIM_MISMATCH']);
+    expect(report.failures[0]?.message).toContain('the signed sub (the org) ');
   });
 
   it('TENANT_CHECKPOINT_ROOT_MISMATCH when stored root_hash is wrong', () => {
@@ -403,8 +458,8 @@ describe('verifyOrgAdminReadsChains: adversarial cases', () => {
   it('TENANT_CHECKPOINT_FORK when two checkpoints at same tree_size have different roots', () => {
     const { dump, key } = buildHappyDump();
     const tampered = cloneDump(dump);
-    const altLeaves = buildOrgAdminReadLog('enterprise-1', 3, key, (i) => `record-FORK-${i}`);
-    const altCp = buildOrgAdminReadsCheckpoint('enterprise-1', altLeaves, key, 3);
+    const altLeaves = buildOrgAdminReadLog('0e000000-0000-4000-8000-000000000001', 3, key, (i) => `record-FORK-${i}`);
+    const altCp = buildOrgAdminReadsCheckpoint('0e000000-0000-4000-8000-000000000001', altLeaves, key, 3);
     altCp.id = 'oar-cp-fork';
     tampered.orgAdminReadsCheckpoints.push(altCp);
     const report = verifyOrgAdminReadsChains(
@@ -418,14 +473,14 @@ describe('verifyOrgAdminReadsChains: adversarial cases', () => {
   it('TENANT_CHECKPOINT_LEAF_COUNT_MISMATCH when checkpoint signs more leaves than were dumped', () => {
     const { dump, key } = buildHappyDump();
     const tampered = cloneDump(dump);
-    const realLeaves = tampered.orgAdminReads.filter((l) => l.org_id === 'enterprise-1');
+    const realLeaves = tampered.orgAdminReads.filter((l) => l.org_id === '0e000000-0000-4000-8000-000000000001');
     const phantomLeaves = [...realLeaves];
     for (let i = 0; i < 5; i++) {
       phantomLeaves.push(
-        buildOrgAdminRead({ orgId: 'enterprise-1', leafIndex: realLeaves.length + i, key, previousHash: phantomLeaves.at(-1)!.leaf_hash }),
+        buildOrgAdminRead({ orgId: '0e000000-0000-4000-8000-000000000001', leafIndex: realLeaves.length + i, key, previousHash: phantomLeaves.at(-1)!.leaf_hash }),
       );
     }
-    tampered.orgAdminReadsCheckpoints = [buildOrgAdminReadsCheckpoint('enterprise-1', phantomLeaves, key)];
+    tampered.orgAdminReadsCheckpoints = [buildOrgAdminReadsCheckpoint('0e000000-0000-4000-8000-000000000001', phantomLeaves, key)];
     const report = verifyOrgAdminReadsChains(
       tampered.orgAdminReads,
       tampered.orgAdminReadsCheckpoints,

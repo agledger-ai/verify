@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+
+- A dump's read-log rows are held to everything their envelopes sign. A leaf row whose `caller_key_id`, `filter_applied`, `read_context`, `export_batch_id` or `org_id` was edited after the leaf was signed verified as genuine, because only the position, the previous hash and the record id were compared; so did a tree head row whose `org_id` or `log_id` named another log. Each now fails `TENANT_READ_CLAIM_MISMATCH` or `TENANT_CHECKPOINT_CLAIM_MISMATCH`, naming the signed value and the row's. A leaf an agent wrote signs the agent as its owner, and is held to its key, filter and context.
+
 ### Changed
 
 - npm keywords. `--help` lists every cause of exit 3, with a chain whose entries all still wait for their batch head among them, and the README names `CHAIN_KEY_NOT_YET_ACTIVE` and the 1000-entry cap on failure lists.

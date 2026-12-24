@@ -46,10 +46,10 @@ function planted(): { dump: Dump; pin: string } {
   const cp = dump.vaultCheckpoints[0]!;
   const resigned = buildVaultCheckpoint('record-bbbb', cp.chain_position, cp.payload_hash, rogue);
   dump.vaultCheckpoints = [{ ...cp, cose_sign1: resigned.cose_sign1, signing_key_id: resigned.signing_key_id }];
-  const org1 = dump.orgAdminReads.filter((l) => l.org_id === 'enterprise-1');
-  dump.orgAdminReadsCheckpoints = [buildOrgAdminReadsCheckpoint('enterprise-1', org1, rogue, org1.length)];
-  const org2 = dump.orgAdminReads.find((l) => l.org_id === 'enterprise-2')!;
-  dump.orgAdminReads.push(buildOrgAdminRead({ orgId: 'enterprise-2', leafIndex: 1, key: rogue, previousHash: org2.leaf_hash }));
+  const org1 = dump.orgAdminReads.filter((l) => l.org_id === '0e000000-0000-4000-8000-000000000001');
+  dump.orgAdminReadsCheckpoints = [buildOrgAdminReadsCheckpoint('0e000000-0000-4000-8000-000000000001', org1, rogue, org1.length)];
+  const org2 = dump.orgAdminReads.find((l) => l.org_id === '0e000000-0000-4000-8000-000000000002')!;
+  dump.orgAdminReads.push(buildOrgAdminRead({ orgId: '0e000000-0000-4000-8000-000000000002', leafIndex: 1, key: rogue, previousHash: org2.leaf_hash }));
   return { dump, pin: pinOf(key) };
 }
 

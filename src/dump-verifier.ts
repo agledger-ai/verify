@@ -67,6 +67,7 @@ import {
   buildKeyRegistry,
   computeKeyTrust,
   decodeCoseSign1,
+  extractActorClaim,
   decodePredicate,
   ACCOUNTED_ENTRY_CODE,
   chainOfScope,
@@ -416,6 +417,9 @@ function harvestCertKeys(
 function envelopeBytes(coseSign1: unknown): Buffer {
   return typeof coseSign1 === 'string' ? Buffer.from(coseSign1, 'base64') : Buffer.alloc(0);
 }
+
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * Compare an envelope's signed claim with what its row says, field by field,
@@ -1270,12 +1274,31 @@ function verifyOneOrgAdminReadsLog(
     }
     // The claim is what links each
     // leaf to the one before it and to the record it says was read.
-    const leafClaim = claimDisagreement(leaf.cose_sign1, (c) => [
-      ['position', c.position, i + 1],
-      ['previous_hash', c.previousHash, i === 0 ? null : leaves[i - 1].leaf_hash],
-      ['record_id', c.predicate['record_id'], leaf.record_id],
-      ['subject digest', c.subjectSha256, uuidSubjectDigest(leaf.record_id)],
-    ], { field: 'read_at', value: leaf.read_at });
+    // The row's other columns say who read, under which filter and in which
+    // context: each is signed in the leaf, so a row edited to name another
+    // key, org or kind of read disagrees with its own envelope.
+    const leafParts = decodeCoseSign1(coseSign1Bytes);
+    const actor = leafParts === null ? null : extractActorClaim(leafParts.protectedBstr);
+    const callerKeyId = typeof leaf.caller_key_id === 'string' ? leaf.caller_key_id.toLowerCase() : null;
+    const leafClaim = claimDisagreement(leaf.cose_sign1, (c) => {
+      const traces = isRecord(c.predicate['traces']) ? c.predicate['traces'] : {};
+      return [
+        ['position', c.position, i + 1],
+        ['previous_hash', c.previousHash, i === 0 ? null : leaves[i - 1].leaf_hash],
+        ['record_id', c.predicate['record_id'], leaf.record_id],
+        ['subject digest', c.subjectSha256, uuidSubjectDigest(leaf.record_id)],
+        ['read_context', traces['read_context'], leaf.read_context],
+        ['filter_applied', traces['filter_applied'], leaf.filter_applied],
+        ['export_batch_id', traces['export_batch_id'] ?? null, leaf.export_batch_id ?? null],
+        ['reader_key_id', c.predicate['reader_key_id'], callerKeyId === null ? null : uuidSubjectDigest(callerKeyId)?.slice(0, 32) ?? null],
+        ['actor key_id', actor?.key_id, callerKeyId],
+        // An agent's leaf signs the agent as its owner, so its org is not in
+        // the signed actor; any other reader's owner is the org the log is of.
+        ...(actor?.role === 'agent'
+          ? []
+          : [['actor owner_id (the org)', actor?.owner_id, typeof leaf.org_id === 'string' ? leaf.org_id.toLowerCase() : leaf.org_id] as [string, unknown, unknown]]),
+      ];
+    }, { field: 'read_at', value: leaf.read_at });
     if (leafClaim !== null) {
       failures.push({
         code: 'TENANT_READ_CLAIM_MISMATCH',
@@ -1357,6 +1380,9 @@ function verifyOneOrgAdminReadsLog(
       ['count', c.predicate['count'], cp.tree_size],
       ['subject digest', c.subjectSha256, cp.root_hash],
       ['kid', c.kid, cp.signing_key_id ?? UNSIGNED_KID],
+      // The tree head signs the log it is of as CWT `sub`: the org.
+      ['sub (the log)', c.sub, cp.log_id],
+      ['sub (the org)', c.sub, cp.org_id],
     ], { field: 'checkpoint_at', value: cp.checkpoint_at });
     if (headClaim !== null) {
       failures.push({

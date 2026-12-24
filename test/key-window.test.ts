@@ -141,12 +141,12 @@ describe('rows a distrustedKeys entry accounts for', () => {
     // April: the read log, four leaves and a tree head.
     expect(report.orgAdminReads.accountedCount).toBe(5);
     expect(report.orgAdminReads.accounted.map((a) => `${a.orgId} ${a.kind} ${a.at}`)).toEqual([
-      'enterprise-1 leaf 0', 'enterprise-1 leaf 1', 'enterprise-1 leaf 2', 'enterprise-1 checkpoint 3', 'enterprise-2 leaf 0',
+      '0e000000-0000-4000-8000-000000000001 leaf 0', '0e000000-0000-4000-8000-000000000001 leaf 1', '0e000000-0000-4000-8000-000000000001 leaf 2', '0e000000-0000-4000-8000-000000000001 checkpoint 3', '0e000000-0000-4000-8000-000000000002 leaf 0',
     ]);
     expect(report.orgAdminReads.accounted[0]).toMatchObject({ code: 'CHAIN_SIGNED_BY_DISTRUSTED_KEY', keyId: k1.keyId });
     const text = formatDumpReportText(report);
     expect(text).toMatch(/accounted for {4}: 5 \(signed by a distrusted key/);
-    expect(text).toContain('Org enterprise-1 tree head at size 3');
+    expect(text).toContain('Org 0e000000-0000-4000-8000-000000000001 tree head at size 3');
   });
 
   it('lists a vault checkpoint written inside the span, and compares no chain with it', () => {
@@ -173,8 +173,8 @@ describe('rows a distrustedKeys entry accounts for', () => {
 
   it('compares no root and finds no fork among tree heads set aside', () => {
     const { dump, k1, k2 } = rotated();
-    const leaves = dump.orgAdminReads.filter((l) => l.org_id === 'enterprise-1');
-    const forged = buildOrgAdminReadsCheckpoint('enterprise-1', [...leaves].reverse(), k1, 3);
+    const leaves = dump.orgAdminReads.filter((l) => l.org_id === '0e000000-0000-4000-8000-000000000001');
+    const forged = buildOrgAdminReadsCheckpoint('0e000000-0000-4000-8000-000000000001', [...leaves].reverse(), k1, 3);
     dump.orgAdminReadsCheckpoints.push({ ...forged, id: 'forged' });
     const report = verifyDump(dump, options(k1, k2));
     expect(codes(report)).toEqual([]);

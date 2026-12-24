@@ -1005,15 +1005,19 @@ caller need not add a second dependency.
   platform-ops chain, so the issuer is not checked there.
 - **`org_admin_reads` chain**: leaf_hash is the RFC 9162 leaf hash of the
   envelope, sha256(0x00 || cose_sign1); leaf_index is gap-free per org; each
-  leaf's signed claim gives its position, the previous leaf's hash and the
-  record read, as its row does (`TENANT_READ_CLAIM_MISMATCH`); each leaf's
+  leaf's signed claim gives its position, the previous leaf's hash, the
+  record read, the reader's key, the filter and context of the read and its
+  export batch, as its row does, and the org of the row is the owner the leaf
+  signs for any reader but an agent, whose signed owner is the agent
+  (`TENANT_READ_CLAIM_MISMATCH`); each leaf's
   signature verifies under the anchored key its envelope names
   (`TENANT_READ_SIGNATURE_INVALID`); and the person a row names in
   `actor_oidc_iss` / `actor_oidc_sub` is the one its leaf signs as
   `predicate.on_behalf_of.oidc` (`TENANT_READ_OIDC_MISMATCH`).
 - **STH (signed tree head) checkpoints**: the RFC 9162 root over the first
   `tree_size` leaves matches the `root_hash` column, the signed claim gives the
-  same size, root and key id (`TENANT_CHECKPOINT_CLAIM_MISMATCH`), and the
+  same size, root and key id, and names the row's `org_id` and `log_id` as the
+  log it is of (`TENANT_CHECKPOINT_CLAIM_MISMATCH`), and the
   signature verifies. An
   inclusion proof from `GET /v1/audit/org-reads/checkpoints/{id}/proof` checks
   with the re-exported `verifyOrgReadInclusion`.
