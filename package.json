@@ -1,6 +1,6 @@
 {
   "name": "@agledger/verify",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Standalone offline verifier for AGLedger audit dumps, record exports, export walks and the org-read log. No network. Patent pending.",
   "keywords": [
     "agledger",
@@ -50,7 +50,7 @@
     "prepublishOnly": "npm run build && npm run lint:pkg"
   },
   "dependencies": {
-    "@agledger/verify-core": "^4.0.0",
+    "@agledger/verify-core": "^4.1.0",
     "cborg": "7.0.1"
   },
   "devDependencies": {
