@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Changed
 
 - npm keywords. `--help` lists every cause of exit 3, with a chain whose entries all still wait for their batch head among them, and the README names `CHAIN_KEY_NOT_YET_ACTIVE` and the 1000-entry cap on failure lists.
+- `cborg` is pinned at 7.0.2, which carries the same code as 7.0.1.
 
 ## [3.0.1] - 2026-12-16
 
