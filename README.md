@@ -93,7 +93,17 @@ agledger-verify <org-reads.json>... <checkpoints.json>... --keys <file>
   `decider_is_separate`, `action_digest_consistent`,
   `redemptions_within_approval`, `redemption_numbers_complete`,
   `no_redemption_after_end`). It is the `permit` object under
-  `--report-format json`, and a failed check exits `1`.
+  `--report-format json`. A permit's export is judged as a permit: a failed
+  check reads `[FAIL]` (`verdict: "failed"`, `valid: false`) and exits `1`, on
+  a chain whose every signature verifies under your pin too, and a pin that is
+  not met exits `3` as on any export, with `permit.overall: "unproven"`. The
+  permit's status is reported when the export's end is held, by
+  `--expected-entry-count <n>` (the number of entries the Server reports for
+  the record) or by an embedded checkpoint that signs its last entry. A chain
+  cut from its end still verifies entry by entry, so without either the report
+  gives the status at the last entry it holds and says a later entry, such as
+  a revocation, is not ruled out: `permit.status` is `null` and
+  `permit.lastEntryStatus` carries that last status.
 - the **pages of a walk** of `GET /v1/audit-vault/export` (the bulk export) or
   `GET /v1/audit-vault/schema-chain/export`: one or more page files, JSON or
   NDJSON (`?format=ndjson`), or a directory holding them and no

@@ -806,6 +806,8 @@ function failureLines(failures: readonly Failure[], failureCount: number, indent
 
 /** What the text formatters need to know beyond the report itself. */
 export interface TextReportOptions {
+  /** The permit checks that failed, on a permit's export: the FAIL headline then says so. */
+  permitFailedChecks?: readonly string[];
   /** Whether the caller passed `--agent-keys` (agent cert keys). Default false. */
   agentKeysSupplied?: boolean;
   /** Whether the caller passed `--federation-key` (peer federation keys). Default false. */
@@ -1255,6 +1257,9 @@ export function formatExportReportText(
 ): string {
   const lines: string[] = [];
   lines.push(...headline(result.verdict, 'audit-export', result.keyTrust, result.valid, result.uncomputable, result.historySeal.unsealedKeys.length, result.capped));
+  if (result.verdict === 'failed' && (options.permitFailedChecks?.length ?? 0) > 0) {
+    lines.push(...wrapped(permitFailureLine(options.permitFailedChecks ?? []), '  '));
+  }
   lines.push('');
   lines.push(`  record            : ${result.recordId}`);
   lines.push(`  entries           : ${result.verifiedEntries}/${result.totalEntries} verified`);
@@ -1886,8 +1891,13 @@ export function runCli(argv: readonly string[]): CliResult {
   // verify-core's result, verdict first (`valid` alone is true on a run that
   // anchored nothing), with its advice naming the flags.
   result = exportResultWithFlags(result);
-  const { verdict, ...rest } = result;
+  // A permit's export is judged as a permit: the chain can hold while what it
+  // says about the permit does not (a decision by the party that asked, a use
+  // the approval did not cover), and that reads FAIL. An unmet pin stays a
+  // pin that was not met.
   const evidence = permit as PermitEvidence | null;
+  if (evidence !== null) result = { ...result, verdict: evidence.verdict, valid: evidence.valid };
+  const { verdict, ...rest } = result;
   const stdout =
     parsed.reportFormat === 'json'
       ? JSON.stringify({ verdict, ...rest, ...(evidence !== null ? { permit: permitReport(evidence) } : {}) }, null, 2) + '\n'
@@ -1896,18 +1906,38 @@ export function runCli(argv: readonly string[]): CliResult {
           federationKeysSupplied: federationKeys !== undefined,
           ...(parsed.expectedEntryCount !== null ? { expectedEntryCount: parsed.expectedEntryCount } : {}),
           listAnchors: parsed.listAnchors,
+          ...(evidence !== null ? { permitFailedChecks: evidence.failedChecks } : {}),
         }) + '\n' + (evidence !== null ? permitLines(evidence).join('\n') + '\n' : '');
-  // The chain can hold while what it says about the permit does not: a
-  // decision by the party that asked, or a use the approval did not cover.
-  const exitCode = evidence?.overall === 'inconsistent' ? 1 : exitCodeFor(verdict, trustAnchors.length > 0);
-  return { exitCode, stdout, stderr: '' };
+  return { exitCode: exitCodeFor(verdict, trustAnchors.length > 0), stdout, stderr: '' };
 }
 
-/** A permit's evidence as `--report-format json` reports it: everything but the chain result, which is the report's own top level. */
-export function permitReport(permit: PermitEvidence): Omit<PermitEvidence, 'chain'> {
-  const { chain: _chain, ...report } = permit;
-  return report;
+/**
+ * A permit's evidence as `--report-format json` reports it: everything but the
+ * chain result and the verdict, which are the report's own top level, with
+ * each check's detail naming this command's flags.
+ */
+export function permitReport(permit: PermitEvidence): Omit<PermitEvidence, 'chain' | 'verdict' | 'valid'> {
+  const { chain: _chain, verdict: _verdict, valid: _valid, ...report } = permit;
+  return { ...report, checks: report.checks.map((c) => ({ ...c, detail: flagWording(c.detail) })) };
 }
+
+/** The line under a FAIL headline when a permit check is what failed. */
+export function permitFailureLine(failedChecks: readonly string[]): string {
+  const evidenceChecks = failedChecks.filter((name) => name !== 'chain_intact');
+  if (evidenceChecks.length === 0) return 'The permit\'s chain does not verify, so what its entries say is not proven.';
+  return `What the entries say about the permit does not hold: ${evidenceChecks.join(', ')} failed. Each is listed under "Permit" below.`;
+}
+
+/** The permit headline: its consistency, then its status where the export establishes one. */
+function permitHeadline(permit: PermitEvidence): string {
+  const overall = permit.overall === 'consistent' ? 'CONSISTENT' : permit.overall === 'inconsistent' ? 'INCONSISTENT' : 'NOT PROVEN';
+  if (permit.status !== null) return `Permit: ${overall}, ${permit.status}`;
+  if (permit.lastEntryStatus === null) return `Permit: ${overall}`;
+  const last = permit.tail.lastPosition !== null ? ` (entry ${permit.tail.lastPosition})` : '';
+  return `Permit: ${overall}, ${permit.lastEntryStatus} at the last entry this export holds${last}; a later entry is not ruled out`;
+}
+
+const CHECK_MARK = { passed: 'ok  ', failed: 'FAIL', not_established: '?   ' } as const;
 
 /** Who wrote a permit entry, in one phrase. */
 function actorPhrase(actor: PermitEvidenceActor | null): string {
@@ -1924,7 +1954,7 @@ function actorPhrase(actor: PermitEvidenceActor | null): string {
  * as `GET /v1/records/{id}/permit-evidence`.
  */
 export function permitLines(permit: PermitEvidence): string[] {
-  const lines = ['', `Permit: ${permit.overall === 'consistent' ? 'CONSISTENT' : 'INCONSISTENT'}${permit.status !== null ? `, ${permit.status}` : ''}`];
+  const lines = ['', permitHeadline(permit)];
   if (permit.actionDigest !== null) lines.push(`       Action digest: ${permit.actionDigest}`);
   const requester = permit.requestedBy;
   if (requester !== null) {
@@ -1957,7 +1987,7 @@ export function permitLines(permit: PermitEvidence): string[] {
   if (permit.expiry !== null) {
     lines.push(`       Expired:${permit.expiry.expiredAt !== null ? ` ${permit.expiry.expiredAt}` : ''}${permit.expiry.previousStatus !== null ? ` (was ${permit.expiry.previousStatus})` : ''}`);
   }
-  for (const c of permit.checks) lines.push(`       ${c.passed ? 'ok  ' : 'FAIL'}  ${c.name}: ${c.detail}`);
+  for (const c of permit.checks) lines.push(`       ${CHECK_MARK[c.outcome]}  ${c.name}: ${flagWording(c.detail)}`);
   for (const n of permit.notChecked) lines.push(`       --    ${n.name}: ${n.detail}`);
   return lines;
 }

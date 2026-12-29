@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- A permit's audit export is reported with the permit's evidence after the chain result: the action digest, who asked, who decided and when, each use of the approval, and the named checks `GET /v1/records/{id}/permit-evidence` runs, computed offline from the signed entries. `--report-format json` carries it as `permit`; a failed check exits `1`.
+- A permit's audit export is reported with the permit's evidence after the chain result: the action digest, who asked, who decided and when, each use of the approval, and the named checks `GET /v1/records/{id}/permit-evidence` runs, computed offline from the signed entries. `--report-format json` carries it as `permit`. A failed check reads `[FAIL]` (`verdict: "failed"`, `valid: false`, exit `1`), on a chain whose signatures verify under the pin too. A pin that is not met exits `3` with `permit.overall: "unproven"`. `permit.status` is given when `--expected-entry-count` or a verified embedded checkpoint holds the export's last entry, or an entry ended the permit; `permit.lastEntryStatus` is what the last entry held sets.
 
 ### Fixed
 
