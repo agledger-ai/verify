@@ -86,7 +86,7 @@ agledger-verify <org-reads.json>... <checkpoints.json>... --keys <file>
   verifier (`verifyAuditExport` from `@agledger/verify-core`). The HTML export
   (`?format=html`) is read from the JSON export it embeds, so the saved page
   verifies as it is. For a permit (a Record of a Type whose lifecycle is
-  `permit`) the report goes on to the permit's evidence, read off the same
+  `permit`, from Server 4.2.0) the report goes on to the permit's evidence, read off the same
   verified entries: the action digest, who asked, who decided and when, each
   use of the approval, and named checks under the names
   `GET /v1/records/{id}/permit-evidence` uses (`chain_intact`,
