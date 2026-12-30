@@ -4,7 +4,7 @@ All notable changes to `@agledger/verify` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [3.1.0] - 2026-12-24
+## [3.1.0] - 2026-12-30
 
 Reads the exports and dumps of AGLedger Server 4.2.0. A permit's entries appear only in the output of a 4.2.0 Server; everything else verifies as under 3.0.1.
 
