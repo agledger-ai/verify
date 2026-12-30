@@ -1344,12 +1344,13 @@ function entryCountSummary(count: VerifyExportResult['entryCount'], held: number
   if (checkpoint.state === 'verified' && checkpoint.position !== null) {
     return held < checkpoint.position
       ? `${held} where the signed checkpoint at position ${checkpoint.position} anchors ${checkpoint.position}`
-      : `held to the signed checkpoint at position ${checkpoint.position}; ${held - checkpoint.position} newer than it`;
+      : `at least ${checkpoint.position}, held by the signed checkpoint at position ${checkpoint.position}; ${held - checkpoint.position} here newer than it. A checkpoint is a floor: entries written after the last one here are not ruled out`;
   }
   if (count.expectedEntries !== null) {
+    const unheld = checkpoint.state === 'failed' ? `the checkpoint here at position ${checkpoint.position ?? '?'} failed` : 'no signed checkpoint here holds the count';
     return held < count.expectedEntries
-      ? `${held} where the export states expectedEntries ${count.expectedEntries}, unsigned: no signed checkpoint here holds it`
-      : `${held}; the export states expectedEntries ${count.expectedEntries}, unsigned: no signed checkpoint here holds the count, so a chain cut from the end with it edited would pass. Hold it to a count you took out of band with --expected-entry-count`;
+      ? `${held} where the export states expectedEntries ${count.expectedEntries}, unsigned: ${unheld}`
+      : `${held}; the export states expectedEntries ${count.expectedEntries}, unsigned: ${unheld}, so a chain cut from the end with it edited would pass. Hold it to a count you took out of band with --expected-entry-count`;
   }
   if (count.statedEntries !== null) {
     return held < count.statedEntries

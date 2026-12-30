@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- A permit's audit export is reported with the permit's evidence after the chain result: the action digest, who asked, who decided and when, each use of the approval, and the named checks `GET /v1/records/{id}/permit-evidence` runs, computed offline from the signed entries. `--report-format json` carries it as `permit`. A failed check reads `[FAIL]` (`verdict: "failed"`, `valid: false`, exit `1`), on a chain whose signatures verify under the pin too. A pin that is not met exits `3` with `permit.overall: "unproven"`. `permit.status` is given when the export meets the `--expected-entry-count` you give, or an entry ended the permit; `permit.lastEntryStatus` is what the last entry held sets.
+- A permit's audit export is reported with the permit's evidence after the chain result: the action digest, who asked, who decided and when, each use of the approval, and the named checks `GET /v1/records/{id}/permit-evidence` runs, computed offline from the signed entries. `--report-format json` carries it as `permit`. A failed check reads `[FAIL]` (`verdict: "failed"`, `valid: false`, exit `1`), on a chain whose signatures verify under the pin too. A pin that is not met exits `3` with `permit.overall: "unproven"`. `permit.status` is given when the export meets the `--expected-entry-count` you give, or an entry ended the permit (a denial, a revocation, an expiry or its last redemption); `permit.lastEntryStatus` is what the last entry held sets. Both are read from a chain that verifies and are `null` on one that does not.
 
 ### Fixed
 
@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- The entry-count line under a signed checkpoint reads the checkpoint as a floor: `at least N, held by the signed checkpoint at position N`, with the entries here newer than it, and says entries written after the last one are not ruled out. When the export's checkpoint failed, the line says so in place of `no signed checkpoint here holds the count`.
 - npm keywords. `--help` lists every cause of exit 3, with a chain whose entries all still wait for their batch head among them, and the README names `CHAIN_KEY_NOT_YET_ACTIVE` and the 1000-entry cap on failure lists.
 - `cborg` is pinned at 7.0.2, which carries the same code as 7.0.1.
 

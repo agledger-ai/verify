@@ -54,7 +54,7 @@ describe('a permit export', () => {
     expect(r.exitCode).toBe(EXIT_OK);
     const permit = verifyPermitEvidence(exported()) as PermitEvidence;
     expect(r.stdout.endsWith(permitLines(permit).join('\n') + '\n')).toBe(true);
-    expect(r.stdout).toContain('\nPermit: CONSISTENT, REDEEMED at the last entry this export holds (entry 3); a later entry is not ruled out\n');
+    expect(r.stdout).toContain('\nPermit: CONSISTENT, REDEEMED\n');
     expect(r.stdout).toContain(`       Decision: approved ${permit.decision.decidedAt} by agent ${permit.decision.actor?.ownerId}: "ok"\n`);
     expect(r.stdout).toContain('       ok    decider_is_separate: ');
   });
@@ -82,7 +82,7 @@ describe('a permit export', () => {
     const r = runCli([FIXTURE, '--trust-anchor', pin]);
     expect(r.exitCode).toBe(EXIT_NOT_ANCHORED);
     expect(r.stdout.startsWith('[NOT ANCHORED] ')).toBe(true);
-    expect(r.stdout).toContain('\nPermit: NOT PROVEN, ');
+    expect(r.stdout).toContain('\nPermit: NOT PROVEN\n');
     expect(r.stdout).toContain('       ?     chain_intact: ');
     expect(r.stdout).not.toContain('FAIL  chain_intact');
   });
@@ -97,16 +97,16 @@ describe('a permit export', () => {
     expect(r.exitCode).toBe(EXIT_OK);
     expect(r.stdout).toContain('\nPermit: CONSISTENT, APPROVED at the last entry this export holds (entry 2); a later entry is not ruled out\n');
     expect(r.stdout).toContain('a checkpoint shows the chain was at least that long, not that it ends there. Verify with --expected-entry-count set to the number of entries the Server reports');
-    expect(r.stdout).not.toContain('was not denied, revoked or expired');
+    expect(r.stdout).not.toContain('was not denied');
     expect((JSON.parse(runCli([file, '--report-format', 'json']).stdout) as { permit: unknown }).permit).toMatchObject({ status: null, lastEntryStatus: 'APPROVED', tail: { pinned: false } });
     // The count the Server reports holds the end: the true count fails the cut export, a matching one gives the status.
     const unmet = runCli([file, '--expected-entry-count', '3', '--report-format', 'json']);
     expect(unmet.exitCode).toBe(EXIT_VERIFICATION_FAILED);
-    expect((JSON.parse(unmet.stdout) as { permit: unknown }).permit).toMatchObject({ status: null, lastEntryStatus: 'APPROVED', tail: { pinned: false, by: null } });
-    expect(runCli([file, '--expected-entry-count', '3']).stdout).not.toContain('was not denied, revoked or expired');
+    expect((JSON.parse(unmet.stdout) as { permit: unknown }).permit).toMatchObject({ status: null, lastEntryStatus: null, tail: { pinned: false, by: null } });
+    expect(runCli([file, '--expected-entry-count', '3']).stdout).not.toContain('was not denied');
     const held = runCli([file, '--expected-entry-count', '2']);
     expect(held.stdout).toContain('\nPermit: CONSISTENT, APPROVED\n');
-    expect(held.stdout).toContain('The permit was not denied, revoked or expired.');
+    expect(held.stdout).toContain('The permit was not denied, revoked, expired or used up.');
   });
 
   it('exits 1 and reports the permit inconsistent when the export was changed', () => {

@@ -104,7 +104,10 @@ agledger-verify <org-reads.json>... <checkpoints.json>... --keys <file>
   cut from its end still verifies entry by entry, so without either the report
   gives the status at the last entry it holds and says a later entry, such as
   a revocation, is not ruled out: `permit.status` is `null` and
-  `permit.lastEntryStatus` carries that last status.
+  `permit.lastEntryStatus` carries that last status. An entry that ends a
+  permit is a denial, a revocation, an expiry or its last redemption. A status
+  is read from a chain that verifies: on one that does not, both fields are
+  `null`.
 - the **pages of a walk** of `GET /v1/audit-vault/export` (the bulk export) or
   `GET /v1/audit-vault/schema-chain/export`: one or more page files, JSON or
   NDJSON (`?format=ndjson`), or a directory holding them and no

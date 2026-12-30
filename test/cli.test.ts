@@ -263,7 +263,7 @@ describe('formatExportReportText: what the entry count was held to', () => {
   it('holds the count to a signed checkpoint only, and calls a stated count unsigned', () => {
     const signed = { position: 7, state: 'verified' } as const;
     expect(line(formatExportReportText(exportResult({ totalEntries: 9, entryCount: { expectedEntries: 7, statedEntries: 9 }, checkpointEvidence: signed }))))
-      .toContain('held to the signed checkpoint at position 7; 2 newer than it');
+      .toContain('at least 7, held by the signed checkpoint at position 7; 2 here newer than it. A checkpoint is a floor');
     expect(line(formatExportReportText(exportResult({ valid: false, totalEntries: 4, entryCount: { expectedEntries: 7, statedEntries: 7 }, checkpointEvidence: signed }))))
       .toContain('4 where the signed checkpoint at position 7 anchors 7');
     // No checkpoint embedded: expectedEntries is the export's own word.
